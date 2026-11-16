@@ -34,12 +34,15 @@ fn request_timeout() -> Duration {
     Duration::from_secs(secs)
 }
 
-/// Order: `PAPERCUT_SOCKET_PATH`, then `$LASTDB_HOME/data/folddb.sock`. The
+/// Order: `PAPERCUT_SOCKET_PATH`, `LASTDB_SOCKET`, then `$LASTDB_HOME/data/folddb.sock`. The
 /// default home is `~/.lastdb`.
 pub fn resolve_socket_path() -> PathBuf {
-    if let Ok(path) = env::var(SOCKET_ENV) {
-        if !path.is_empty() {
-            return PathBuf::from(path);
+    // LASTDB_SOCKET is what the app registry installer gives its probe steps.
+    for name in [SOCKET_ENV, "LASTDB_SOCKET"] {
+        if let Ok(path) = env::var(name) {
+            if !path.is_empty() {
+                return PathBuf::from(path);
+            }
         }
     }
     let home = env::var("HOME").unwrap_or_default();
