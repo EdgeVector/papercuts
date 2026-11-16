@@ -251,7 +251,7 @@ fn main() -> ExitCode {
         Err(error) => {
             let text = format!("{error:#}");
             eprintln!("papercut: error: {text}");
-            if text.contains("Schema not found") || text.contains("schema_not_found") {
+            if text.contains("App schema not loaded") || text.contains("Schema not found") {
                 eprintln!(
                     "papercut: the app schemas are not on this node. `papercut init` declares them; on the primary that needs Tom's approval."
                 );
@@ -443,7 +443,14 @@ fn sight(store: &Store, start: Row, input: &SightInput) -> Result<Option<Sighted
     }
     let previous_state = row.get("state").to_string();
     let effect = model::sighting_effect(&previous_state)?;
-    let slug = row.get("slug").to_string();
+    // A read through an alternate key returns the primary key. The write
+    // below addresses the record by it.
+    let slug = row.key.hash.clone();
+    ensure!(
+        row.get("slug") == slug,
+        "the record at key '{slug}' holds the slug '{}'",
+        row.get("slug")
+    );
     let seen_at = model::now();
     let seen_count = row.get("seen_count").parse::<u64>().unwrap_or(0) + 1;
 

@@ -140,6 +140,7 @@ impl Client {
         let mut stream = UnixStream::connect(&self.socket_path)
             .with_context(|| format!("connect {}", self.socket_path.display()))?;
         stream.set_write_timeout(Some(deadline))?;
+        stream.set_read_timeout(Some(deadline))?;
 
         let payload = match body {
             Some(value) => serde_json::to_vec(value)?,
@@ -171,7 +172,10 @@ impl Client {
                         deadline.as_secs()
                     )
                 })?;
-            stream.set_read_timeout(Some(left))?;
+            // On macOS this call fails with EINVAL once the node has answered
+            // and closed its end. The answer is still in the buffer, so the
+            // read below must run; the timeout set before the request holds.
+            let _ = stream.set_read_timeout(Some(left));
             let count = match stream.read(&mut buffer) {
                 Ok(count) => count,
                 Err(error)
