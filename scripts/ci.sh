@@ -15,8 +15,9 @@ jq -e --arg version "$want_version" '
   and (.schemas | map(.name) == ["Defect", "Sighting"])
   and (.schemas | all(. as $s | ($s.fields | all(. as $f | $s.field_types[$f] != null and $s.field_descriptions[$f] != null))))
   and (.install.links == [{"source": "dist/papercut", "command": "papercut"}])
+  and ([.install.prepare[], .install.probe[], .install.post_install[]] | all(.timeout_s >= 1 and .timeout_s <= 600))
 ' lastdb-app.json >/dev/null || {
-  echo "lastdb-app.json: wrong app, version, schema list, or an untyped field" >&2
+  echo "lastdb-app.json: wrong app, version, schema list, an untyped field, or a step timeout outside 1..600 seconds" >&2
   exit 1
 }
 

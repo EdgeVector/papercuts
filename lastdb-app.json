@@ -18,7 +18,7 @@
           "bash",
           "scripts/registry-prepare.sh"
         ],
-        "timeout_s": 900
+        "timeout_s": 600
       }
     ],
     "probe": [
