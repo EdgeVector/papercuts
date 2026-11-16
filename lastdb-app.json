@@ -1,0 +1,361 @@
+{
+  "app_id": "papercuts",
+  "version": "0.1.0",
+  "source": "https://github.com/EdgeVector/papercuts.git",
+  "metadata": {
+    "display_name": "Papercuts",
+    "description": "Papercuts over LastDB: a small Defect record plus an append-only Sighting list. The command is papercut.",
+    "homepage_url": "https://github.com/EdgeVector/papercuts"
+  },
+  "run": {
+    "runtime": "command",
+    "entrypoint": "dist/papercut"
+  },
+  "install": {
+    "prepare": [
+      {
+        "argv": [
+          "bash",
+          "scripts/registry-prepare.sh"
+        ],
+        "timeout_s": 900
+      }
+    ],
+    "probe": [
+      {
+        "argv": [
+          "./dist/papercut",
+          "--version"
+        ],
+        "timeout_s": 15
+      },
+      {
+        "argv": [
+          "./dist/papercut",
+          "ping"
+        ],
+        "timeout_s": 15
+      }
+    ],
+    "links": [
+      {
+        "source": "dist/papercut",
+        "command": "papercut"
+      }
+    ],
+    "post_install": [],
+    "requires": []
+  },
+  "audience": "private",
+  "schemas": [
+    {
+      "name": "Defect",
+      "owner_app_id": "papercuts",
+      "descriptive_name": "Defect",
+      "purpose_statement": "One papercut: a recorded friction or defect in a tool, a check, a document or a workflow. The record is small and never grows. Its lifecycle state, severity and component are fields, and each change is one write. Recurrences are separate Sighting records. Not a knowledge document.",
+      "schema_type": "Hash",
+      "fields": [
+        "slug",
+        "title",
+        "symptom",
+        "component",
+        "repo",
+        "severity",
+        "kind",
+        "state",
+        "decision_ref",
+        "symptom_hash",
+        "fixed_by",
+        "verified_by",
+        "duplicate_of",
+        "goal_slug",
+        "tags",
+        "seen_count",
+        "after_fix_at",
+        "first_seen_at",
+        "last_seen_at",
+        "created_at",
+        "updated_at"
+      ],
+      "field_types": {
+        "slug": "String",
+        "title": "String",
+        "symptom": "String",
+        "component": "String",
+        "repo": "String",
+        "severity": "String",
+        "kind": "String",
+        "state": "String",
+        "decision_ref": "String",
+        "symptom_hash": "String",
+        "fixed_by": "String",
+        "verified_by": "String",
+        "duplicate_of": "String",
+        "goal_slug": "String",
+        "tags": "String",
+        "seen_count": "String",
+        "after_fix_at": "String",
+        "first_seen_at": "String",
+        "last_seen_at": "String",
+        "created_at": "String",
+        "updated_at": "String"
+      },
+      "field_descriptions": {
+        "slug": "the stable slug that identifies one papercut; primary key",
+        "title": "the one-line statement of what is wrong in a papercut",
+        "symptom": "the observed symptom of a papercut, at most 2 KiB",
+        "component": "the tool, app or area a papercut belongs to",
+        "repo": "the owner/name repository a papercut belongs to, or empty",
+        "severity": "the severity of a papercut: p0 | p1 | p2 | p3",
+        "kind": "the kind of a papercut: complaint | specified-fix",
+        "state": "the lifecycle state of a papercut: open | partial | fixed | verified | wontfix | retired | duplicate",
+        "decision_ref": "the slug of the decision record that accepts a wontfix papercut",
+        "symptom_hash": "the SHA-256 of the normalized symptom of a papercut, for exact dedupe",
+        "fixed_by": "the change that fixed a papercut, for example a repository and pull request",
+        "verified_by": "the live check that verified the fix of a papercut",
+        "duplicate_of": "the slug of the papercut that a duplicate papercut repeats",
+        "goal_slug": "the slug of the repair goal a papercut is a member of, or empty",
+        "tags": "the comma-separated tag labels of a papercut",
+        "seen_count": "the decimal count of sightings of a papercut",
+        "after_fix_at": "the RFC 3339 instant of the last sighting of a papercut in state fixed, or empty",
+        "first_seen_at": "the RFC 3339 instant of the first sighting of a papercut",
+        "last_seen_at": "the RFC 3339 instant of the latest sighting of a papercut",
+        "created_at": "the RFC 3339 instant when a papercut record was created",
+        "updated_at": "the RFC 3339 instant when a papercut record was last changed"
+      },
+      "field_classifications": {
+        "title": [
+          "word"
+        ],
+        "symptom": [
+          "word"
+        ]
+      },
+      "field_data_classifications": {
+        "slug": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "title": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "symptom": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "component": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "repo": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "severity": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "kind": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "state": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "decision_ref": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "symptom_hash": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "fixed_by": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "verified_by": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "duplicate_of": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "goal_slug": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "tags": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "seen_count": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "after_fix_at": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "first_seen_at": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "last_seen_at": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "created_at": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "updated_at": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        }
+      },
+      "record_keys": {
+        "primary": {
+          "kind": "hash"
+        },
+        "alternates": {
+          "by_state": {
+            "kind": "hash_range",
+            "range_type": "String"
+          },
+          "by_symptom": {
+            "kind": "hash"
+          },
+          "by_component": {
+            "kind": "hash_range",
+            "range_type": "String"
+          },
+          "by_goal": {
+            "kind": "hash_range",
+            "allow_absent": true,
+            "range_type": "String"
+          }
+        }
+      },
+      "field_versions": {
+        "slug": 1,
+        "title": 1,
+        "symptom": 1,
+        "component": 1,
+        "repo": 1,
+        "severity": 1,
+        "kind": 1,
+        "state": 1,
+        "decision_ref": 1,
+        "symptom_hash": 1,
+        "fixed_by": 1,
+        "verified_by": 1,
+        "duplicate_of": 1,
+        "goal_slug": 1,
+        "tags": 1,
+        "seen_count": 1,
+        "after_fix_at": 1,
+        "first_seen_at": 1,
+        "last_seen_at": 1,
+        "created_at": 1,
+        "updated_at": 1
+      }
+    },
+    {
+      "name": "Sighting",
+      "owner_app_id": "papercuts",
+      "descriptive_name": "Sighting",
+      "purpose_statement": "One event on one papercut: a first report, a repeat sighting, added evidence, a close or a reopen. Append-only. Records of one papercut share its slug as the hash and order by time in the range. Not a knowledge document.",
+      "schema_type": "HashRange",
+      "fields": [
+        "slug",
+        "sighting_id",
+        "seen_at",
+        "reporter",
+        "type",
+        "after_fix",
+        "text",
+        "ref"
+      ],
+      "field_types": {
+        "slug": "String",
+        "sighting_id": "String",
+        "seen_at": "String",
+        "reporter": "String",
+        "type": "String",
+        "after_fix": "String",
+        "text": "String",
+        "ref": "String"
+      },
+      "field_descriptions": {
+        "slug": "the slug of the papercut a sighting belongs to; hash key",
+        "sighting_id": "the range key of a sighting: <seen_at>#<reporter>#<4 hex>",
+        "seen_at": "the RFC 3339 instant of a sighting",
+        "reporter": "the agent, routine or person that reported a sighting",
+        "type": "the type of a sighting: first | sighting | evidence | close | reopen | imported",
+        "after_fix": "true when a sighting arrived while its papercut was in state fixed, else empty",
+        "text": "the free text of a sighting, at most 8 KiB",
+        "ref": "a reference for a sighting: a URL, a run id or a slug"
+      },
+      "field_classifications": {
+        "text": [
+          "word"
+        ]
+      },
+      "field_data_classifications": {
+        "slug": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "sighting_id": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "seen_at": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "reporter": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "type": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "after_fix": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "text": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "ref": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        }
+      },
+      "record_keys": {
+        "primary": {
+          "kind": "hash_range",
+          "range_type": "String"
+        },
+        "alternates": {}
+      },
+      "field_versions": {
+        "slug": 1,
+        "sighting_id": 1,
+        "seen_at": 1,
+        "reporter": 1,
+        "type": 1,
+        "after_fix": 1,
+        "text": 1,
+        "ref": 1
+      }
+    }
+  ]
+}

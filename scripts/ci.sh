@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The ci-required gate: shell syntax, manifest shape, format, lint, build.
+# The repo has no tests and adds none.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== shell syntax =="
+bash -n scripts/ci.sh
+bash -n scripts/registry-prepare.sh
+
+echo "== manifest =="
+want_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+jq -e --arg version "$want_version" '
+  .app_id == "papercuts" and .version == $version
+  and (.schemas | map(.name) == ["Defect", "Sighting"])
+  and (.schemas | all(. as $s | ($s.fields | all(. as $f | $s.field_types[$f] != null and $s.field_descriptions[$f] != null))))
+  and (.install.links == [{"source": "dist/papercut", "command": "papercut"}])
+' lastdb-app.json >/dev/null || {
+  echo "lastdb-app.json: wrong app, version, schema list, or an untyped field" >&2
+  exit 1
+}
+
+echo "== fmt =="
+cargo fmt --check
+
+echo "== clippy =="
+cargo clippy --locked --bins -- -D warnings
+
+echo "== release build =="
+cargo build --locked --release
+got_version="$(./target/release/papercut --version)"
+if [ "$got_version" != "papercut $want_version" ]; then
+  echo "papercut --version printed '$got_version', want 'papercut $want_version'" >&2
+  exit 1
+fi
+# The binary reads its declarations from the manifest at compile time.
+./target/release/papercut schemas | jq -e 'length == 2' >/dev/null
+
+case "$(head -n 1 .last-stack/pr-venue)" in
+  github) ;;
+  *)
+    echo "unrecognized pr-venue value" >&2
+    exit 1
+    ;;
+esac
+echo "ci gate PASSED"
