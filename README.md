@@ -52,13 +52,12 @@ same problem, or repeat the command with `--new` for a different one.
 | `papercut close <slug> --state <s> --evidence "..."` | `fixed`, `verified`, `wontfix`, `retired` or `duplicate`. |
 | `papercut set <slug>` | Change severity, component, title, repo, kind, tags or goal. `--state open` or `partial`. |
 | `papercut list` | By state (default `open`), `--severity p0,p1`, `--component`, or `--goal`. Never prints a symptom. |
-| `papercut census` | The count in each state. Seven exact keyed counts in one request. |
+| `papercut census` | The count in each state. Seven keyed reads, one per state. |
 | `papercut sightings <slug>` | The sightings of one papercut, oldest first. |
 | `papercut count --state open --severity p0,p1` | Prints one number. Exits non-zero when the read fails, and then prints no number. |
 | `papercut show <slug>` | One papercut. |
-| `papercut init` | Declares the two schemas on the node. On the primary this needs Tom's approval. |
 | `papercut schemas` | Prints the declarations. Reads no node. |
-| `papercut ping` | Checks that the node answers. |
+| `papercut ping` | Checks that the node serves the papercuts schemas. |
 
 Every command takes `--json`. `--text -` and `--evidence -` read stdin.
 
@@ -79,28 +78,39 @@ key, or a range under one hash.
 `Defect` is one schema with four named alternate keys. There is no projection
 schema. The declaration (`record_keys` in `lastdb-app.json`) states the kind and
 range type of each key. The app composes each alternate address, for example
-`<severity>#<slug>`, and sends it with the record in one native write. A state
+`<severity>#<slug>`, and sends it with the record in one write. A state
 change therefore moves the record's addresses in the same transaction as its
 field values.
 
-- Each command sends its independent reads in one `/api/queries/batch` request.
-- Each change is one `/api/mutations/batch` request with `durability: durable`.
-  A `file` writes the `Defect` and its first `Sighting` together. A command
-  fails when the node returns no durable receipt.
-- A replace carries the revision it read. A lost race reads again.
-- Every request carries `X-LastDB-Client: papercut`.
+- Each command sends its independent reads in one `POST /v1/read` request.
+- Each change is one `POST /v1/write` request. The reply comes after the write
+  is on disk. A `file` writes the `Defect` and its first `Sighting` together.
+  The command fails when the node does not confirm every mutation.
+- A new record is a `create`. A change is a `replace` at the revision the
+  command read. A lost race is HTTP 409. The command reads again.
+- `census` and `count` ask for keys only and count them. The app API has no
+  count route.
+- Every request carries `X-LastDB-Client: papercut`. A launched app also sends
+  `X-LastDB-App-Session`.
 - Limits: title 300 bytes, symptom 2 KiB, sighting text 8 KiB.
 
 `lastdb-app.json` is the one owner of the schema declarations. The binary reads
-its `schemas` list at compile time.
+its `schemas` list at compile time. The installer places the schemas. The app
+does not declare them when it runs.
 
 ## Environment
 
 | Variable | Meaning |
 |---|---|
-| `PAPERCUT_SOCKET_PATH` | The node socket. Default `$LASTDB_HOME/data/folddb.sock`, home `~/.lastdb`. |
+| `LASTDB_SOCKET_PATH` | The app socket. The launcher sets it. The client uses it first. |
+| `LASTDB_APP_SESSION` | The app session. The launcher sets it. The client sends it as `X-LastDB-App-Session`. |
+| `LASTDB_APP_DATA` | The app's data folder. This app keeps no files of its own. A restricted source build puts Cargo's home here. |
+| `PAPERCUT_SOCKET_PATH` | A developer socket, used when `LASTDB_SOCKET_PATH` is unset. |
+| `LASTDB_SOCKET` | The owner socket an unrestricted install probe receives. Used when the two names above are unset. |
 | `PAPERCUT_REPORTER` | The reporter name of a sighting. Default `$USER`. |
 | `PAPERCUT_REQUEST_TIMEOUT_SECS` | The deadline of one request. Default 60. |
+
+When none of the socket names are set, the client uses `$LASTDB_HOME/data/folddb.sock`. The default home is `~/.lastdb`.
 
 ## Build, release and install
 
@@ -112,8 +122,12 @@ its `schemas` list at compile time.
   `install` section. Its `prepare` step, `scripts/registry-prepare.sh`, downloads
   and verifies the release asset of the installed commit, or builds from source.
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
-  `lastdb app install papercuts` installs it. `papercut init` then declares the
-  schemas. On the primary, the install and the init each need Tom's approval.
+  `lastdb app install papercuts` installs it and places the schemas. On the
+  primary, the install needs Tom's approval.
+- The install probe runs `papercut --version` only. A restricted probe has the
+  app socket and no session, so it cannot call the app API. `papercut ping`
+  is for a developer on the owner socket, or for the app after the launcher
+  starts it with a session.
 
 A trial uses a node on synthetic data with `EXEMEM_ENV=dev`. It never uses a
 copy of the primary.

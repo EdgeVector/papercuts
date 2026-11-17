@@ -188,8 +188,8 @@ pub fn sighting_key(slug: &str, seen_at: &str, reporter: &str) -> Result<Key> {
 }
 
 /// Every alternate address of one `Defect`. The app sends them with the
-/// record in one native write, so a change of state, severity, component or
-/// goal moves the addresses in the same transaction.
+/// record in one write, so a change of state, severity, component or goal
+/// moves the addresses in the same transaction.
 pub fn defect_alternates(defect: &Fields) -> Result<Value> {
     let get = |field: &str| defect.get(field).map_or("", String::as_str);
     let (slug, state, severity, component) =

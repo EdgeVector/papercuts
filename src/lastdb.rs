@@ -1,9 +1,11 @@
 //! Minimal LastDB client: HTTP/1.1 over the local Unix socket.
 //!
 //! The app depends on the daemon and nothing else, so this file has no
-//! dependency on the LastDB workspace, on Loom, or on the brain app. Every
+//! dependency on the LastDB workspace, on Loom, or on the brain app. It
+//! speaks only the app API (`POST /v1/read` and `POST /v1/write`). Every
 //! request carries `X-LastDB-Client: papercut`, the name `lastdb ops` groups
-//! load by.
+//! load by. When the launcher sets `LASTDB_APP_SESSION`, the request also
+//! carries `X-LastDB-App-Session`.
 
 use std::env;
 use std::io::{Read, Write};
@@ -34,11 +36,11 @@ fn request_timeout() -> Duration {
     Duration::from_secs(secs)
 }
 
-/// Order: `PAPERCUT_SOCKET_PATH`, `LASTDB_SOCKET`, then `$LASTDB_HOME/data/folddb.sock`. The
-/// default home is `~/.lastdb`.
+/// Order: `LASTDB_SOCKET_PATH` (the launcher's app socket), `PAPERCUT_SOCKET_PATH`,
+/// `LASTDB_SOCKET` (an unrestricted install probe's owner socket), then
+/// `$LASTDB_HOME/data/folddb.sock`. The default home is `~/.lastdb`.
 pub fn resolve_socket_path() -> PathBuf {
-    // LASTDB_SOCKET is what the app registry installer gives its probe steps.
-    for name in [SOCKET_ENV, "LASTDB_SOCKET"] {
+    for name in ["LASTDB_SOCKET_PATH", SOCKET_ENV, "LASTDB_SOCKET"] {
         if let Ok(path) = env::var(name) {
             if !path.is_empty() {
                 return PathBuf::from(path);
@@ -81,6 +83,19 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_millis(50 * 2u64.pow(attempt.saturating_sub(1).min(4)))
 }
 
+/// The launcher sets this for a restricted app. Empty means a developer run
+/// on the owner socket, which does not require a session.
+fn app_session() -> Result<Option<String>> {
+    match env::var("LASTDB_APP_SESSION") {
+        Err(_) => Ok(None),
+        Ok(value) if value.is_empty() => Ok(None),
+        Ok(value) if value.bytes().any(|byte| byte == b'\r' || byte == b'\n') => {
+            bail!("LASTDB_APP_SESSION contains a line break")
+        }
+        Ok(value) => Ok(Some(value)),
+    }
+}
+
 #[derive(Clone)]
 pub struct Client {
     socket_path: PathBuf,
@@ -117,10 +132,6 @@ impl Client {
         }
     }
 
-    pub fn get(&self, path: &str) -> Result<Value> {
-        self.read("GET", path, None)
-    }
-
     /// A write. Only an answer that says the node changed nothing is retried.
     /// A timeout or a broken connection leaves the outcome unknown, so the
     /// caller gets the error and decides.
@@ -152,6 +163,9 @@ impl Client {
         let mut head = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost\r\nX-LastDB-Client: {CLIENT_HEADER}\r\nAccept: application/json\r\nConnection: close\r\n"
         );
+        if let Some(session) = app_session()? {
+            head.push_str(&format!("X-LastDB-App-Session: {session}\r\n"));
+        }
         if body.is_some() {
             head.push_str("Content-Type: application/json\r\n");
             head.push_str(&format!("Content-Length: {}\r\n", payload.len()));
@@ -351,9 +365,4 @@ pub fn truncate(text: &str, max: usize) -> String {
         end -= 1;
     }
     format!("{}…", &text[..end])
-}
-
-/// Some routes wrap their result in a `data` envelope.
-pub fn payload(value: &Value) -> &Value {
-    value.get("data").unwrap_or(value)
 }

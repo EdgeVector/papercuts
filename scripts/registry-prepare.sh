@@ -33,6 +33,13 @@ fi
 
 if [ -z "$prepared" ]; then
   echo "registry-prepare: no verified release asset for $commit; building from source"
+  # A restricted install can write only LASTDB_APP_DATA and the source tree.
+  # Cargo's default home is outside both, so the profile would refuse the build.
+  if [ -n "${LASTDB_APP_DATA:-}" ]; then
+    mkdir -p "$LASTDB_APP_DATA/cargo-home" "$LASTDB_APP_DATA/cargo-target"
+    export CARGO_HOME="$LASTDB_APP_DATA/cargo-home"
+    export CARGO_TARGET_DIR="$LASTDB_APP_DATA/cargo-target"
+  fi
   cargo build --locked --release
   install -m 755 "${CARGO_TARGET_DIR:-target}/release/papercut" dist/papercut
   prepared="a locked source build"
