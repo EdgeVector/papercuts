@@ -299,7 +299,7 @@ impl Store {
             .write("/v1/write", &json!({"mutations": mutations}))
             .context("LastDB did not confirm the write; read the record before a retry")?;
         if status == 409 {
-            return Ok(WriteOutcome::Conflict(truncate(&response.to_string(), 300)));
+            return Ok(WriteOutcome::Conflict(conflict_detail(&response)));
         }
         ensure!(
             status == 200,
@@ -320,6 +320,25 @@ impl Store {
         );
         Ok(WriteOutcome::Done)
     }
+}
+
+/// A 409 names the first mutation whose condition failed. `index` is its
+/// position in the list. `reason` is `exists`, `absent` or `revision`.
+fn conflict_detail(response: &Value) -> String {
+    let Some(error) = response.get("error") else {
+        return truncate(&response.to_string(), 300);
+    };
+    let index = error.get("index").and_then(Value::as_u64);
+    let reason = error.get("reason").and_then(Value::as_str);
+    let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+    let detail = match (index, reason) {
+        (Some(index), Some(reason)) if !message.is_empty() => {
+            format!("index {index}, reason {reason}: {message}")
+        }
+        (Some(index), Some(reason)) => format!("index {index}, reason {reason}"),
+        _ => response.to_string(),
+    };
+    truncate(&detail, 300)
 }
 
 fn backoff(attempt: u32) -> Duration {

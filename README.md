@@ -91,7 +91,7 @@ field values.
 - `census` and `count` ask for keys only and count them. The app API has no
   count route.
 - Every request carries `X-LastDB-Client: papercut`. A launched app also sends
-  `X-LastDB-App-Session`.
+  `X-LastDB-App` with its app id.
 - Limits: title 300 bytes, symptom 2 KiB, sighting text 8 KiB.
 
 `lastdb-app.json` is the one owner of the schema declarations. The binary reads
@@ -103,7 +103,7 @@ does not declare them when it runs.
 | Variable | Meaning |
 |---|---|
 | `LASTDB_SOCKET_PATH` | The app socket. The launcher sets it. The client uses it first. |
-| `LASTDB_APP_SESSION` | The app session. The launcher sets it. The client sends it as `X-LastDB-App-Session`. |
+| `LASTDB_APP` | The app id. The launcher sets it. The client sends it as `X-LastDB-App`. |
 | `LASTDB_APP_DATA` | The app's data folder. This app keeps no files of its own. A restricted source build puts Cargo's home here. |
 | `PAPERCUT_SOCKET_PATH` | A developer socket, used when `LASTDB_SOCKET_PATH` is unset. |
 | `LASTDB_SOCKET` | The owner socket an unrestricted install probe receives. Used when the two names above are unset. |
@@ -125,9 +125,9 @@ When none of the socket names are set, the client uses `$LASTDB_HOME/data/folddb
   `lastdb app install papercuts` installs it and places the schemas. On the
   primary, the install needs Tom's approval.
 - The install probe runs `papercut --version` only. A restricted probe has the
-  app socket and no session, so it cannot call the app API. `papercut ping`
+  app socket and no app id, so it cannot call the app API. `papercut ping`
   is for a developer on the owner socket, or for the app after the launcher
-  starts it with a session.
+  starts it with `LASTDB_APP`.
 
 A trial uses a node on synthetic data with `EXEMEM_ENV=dev`. It never uses a
 copy of the primary.

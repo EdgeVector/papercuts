@@ -4,8 +4,8 @@
 //! dependency on the LastDB workspace, on Loom, or on the brain app. It
 //! speaks only the app API (`POST /v1/read` and `POST /v1/write`). Every
 //! request carries `X-LastDB-Client: papercut`, the name `lastdb ops` groups
-//! load by. When the launcher sets `LASTDB_APP_SESSION`, the request also
-//! carries `X-LastDB-App-Session`.
+//! load by. When the launcher sets `LASTDB_APP`, the request also carries
+//! `X-LastDB-App` with that app id.
 
 use std::env;
 use std::io::{Read, Write};
@@ -83,14 +83,14 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_millis(50 * 2u64.pow(attempt.saturating_sub(1).min(4)))
 }
 
-/// The launcher sets this for a restricted app. Empty means a developer run
-/// on the owner socket, which does not require a session.
-fn app_session() -> Result<Option<String>> {
-    match env::var("LASTDB_APP_SESSION") {
+/// The launcher sets this to the app id. Empty means a developer run on the
+/// owner socket, which sends no app id.
+fn app_id() -> Result<Option<String>> {
+    match env::var("LASTDB_APP") {
         Err(_) => Ok(None),
         Ok(value) if value.is_empty() => Ok(None),
         Ok(value) if value.bytes().any(|byte| byte == b'\r' || byte == b'\n') => {
-            bail!("LASTDB_APP_SESSION contains a line break")
+            bail!("LASTDB_APP contains a line break")
         }
         Ok(value) => Ok(Some(value)),
     }
@@ -163,8 +163,8 @@ impl Client {
         let mut head = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost\r\nX-LastDB-Client: {CLIENT_HEADER}\r\nAccept: application/json\r\nConnection: close\r\n"
         );
-        if let Some(session) = app_session()? {
-            head.push_str(&format!("X-LastDB-App-Session: {session}\r\n"));
+        if let Some(app_id) = app_id()? {
+            head.push_str(&format!("X-LastDB-App: {app_id}\r\n"));
         }
         if body.is_some() {
             head.push_str("Content-Type: application/json\r\n");

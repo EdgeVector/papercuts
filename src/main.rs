@@ -273,8 +273,9 @@ fn run(command: Command) -> Result<u8> {
         Command::Count(args) => count(&store, args),
         Command::Show(args) => show(&store, args),
         Command::Ping => {
-            // One read proves the socket, the session and the schema. The key
-            // is not a papercut slug; an empty result is a healthy node.
+            // One read proves the socket, the app id when the launcher set
+            // one, and the schema. The key is not a papercut slug; an empty
+            // result is a healthy node.
             store.read_all(&[Read::primary(DEFECT, "_papercut_ping")], 1)?;
             println!("ok {}", store.client().socket_path().display());
             Ok(0)
