@@ -1,6 +1,6 @@
 {
   "app_id": "papercuts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "source": "https://github.com/EdgeVector/papercuts.git",
   "metadata": {
     "display_name": "Papercuts",
@@ -28,13 +28,6 @@
           "--version"
         ],
         "timeout_s": 15
-      },
-      {
-        "argv": [
-          "./dist/papercut",
-          "ping"
-        ],
-        "timeout_s": 15
       }
     ],
     "links": [
@@ -47,6 +40,17 @@
     "requires": []
   },
   "audience": "public",
+  "access": {
+    "read": [
+      "papercuts/Defect",
+      "papercuts/Sighting"
+    ],
+    "write": [
+      "papercuts/Defect",
+      "papercuts/Sighting"
+    ],
+    "extensions": []
+  },
   "schemas": [
     {
       "name": "Defect",

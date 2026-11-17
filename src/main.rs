@@ -17,13 +17,10 @@ use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::lastdb::{payload, Client};
+use crate::lastdb::Client;
 use crate::schemas::{BY_COMPONENT, BY_GOAL, BY_STATE, BY_SYMPTOM, DEFECT, SEPARATOR, SIGHTING};
 use crate::store::{Fields, Filter, Key, Read, Row, Store, WriteOutcome};
 
-/// The oldest LastDB API with explicit record keys and native alternate
-/// addresses in one write.
-const REQUIRED_API: u64 = 30;
 /// A write that loses a race reads again this many times.
 const WRITE_ATTEMPTS: usize = 4;
 /// The similarity check reads at most this many papercuts per state.
@@ -62,11 +59,9 @@ enum Command {
     Count(CountArgs),
     /// Print one papercut.
     Show(ShowArgs),
-    /// Declare the app schemas on the node. On the primary this needs Tom's approval.
-    Init,
     /// Print the schema declarations as JSON. Reads no node.
     Schemas,
-    /// Check that the node answers.
+    /// Check that the node serves the papercuts schemas.
     Ping,
 }
 
@@ -251,9 +246,9 @@ fn main() -> ExitCode {
         Err(error) => {
             let text = format!("{error:#}");
             eprintln!("papercut: error: {text}");
-            if text.contains("App schema not loaded") || text.contains("Schema not found") {
+            if text.contains("no schema is named") {
                 eprintln!(
-                    "papercut: the app schemas are not on this node. `papercut init` declares them; on the primary that needs Tom's approval."
+                    "papercut: the app schemas are not on this node. The installer places them from lastdb-app.json. On the primary that needs Tom's approval."
                 );
             }
             ExitCode::from(1)
@@ -277,9 +272,10 @@ fn run(command: Command) -> Result<u8> {
         Command::Sightings(args) => sightings(&store, args),
         Command::Count(args) => count(&store, args),
         Command::Show(args) => show(&store, args),
-        Command::Init => init(&store),
         Command::Ping => {
-            store.client().get("/health")?;
+            // One read proves the socket, the session and the schema. The key
+            // is not a papercut slug; an empty result is a healthy node.
+            store.read_all(&[Read::primary(DEFECT, "_papercut_ping")], 1)?;
             println!("ok {}", store.client().socket_path().display());
             Ok(0)
         }
@@ -333,14 +329,14 @@ fn require_defect(store: &Store, slug: &str) -> Result<Row> {
     defect_by_slug(store, slug)?.with_context(|| format!("no papercut '{slug}'"))
 }
 
-fn defect_mutation(fields: &Fields, expected: Option<&Value>) -> Result<Value> {
+fn defect_mutation(fields: &Fields, revision: Option<&str>) -> Result<Value> {
     let slug = fields.get("slug").map_or("", String::as_str);
     Ok(store::mutation(
         DEFECT,
         &Key::hash(slug),
         fields,
         model::defect_alternates(fields)?,
-        expected,
+        revision,
     ))
 }
 
@@ -426,8 +422,8 @@ struct SightInput<'a> {
 }
 
 /// Record one sighting on a known papercut and apply the state rule of the
-/// design (section 4.4). One native write holds the Sighting and the Defect
-/// with its alternate addresses. `None` means the write lost a race.
+/// design (section 4.4). One write holds the Sighting and the Defect with
+/// its alternate addresses. `None` means the write lost a race.
 fn sight(store: &Store, start: Row, input: &SightInput) -> Result<Option<Sighted>> {
     let named = start.get("slug").to_string();
     let mut row = start;
@@ -474,7 +470,7 @@ fn sight(store: &Store, start: Row, input: &SightInput) -> Result<Option<Sighted
         input.sighting_type
     };
     let mutations = vec![
-        defect_mutation(&fields, Some(&row.revision))?,
+        defect_mutation(&fields, Some(row.revision.as_str()))?,
         sighting_mutation(&NewSighting {
             slug: &slug,
             seen_at: &seen_at,
@@ -826,7 +822,7 @@ fn close(store: &Store, args: CloseArgs) -> Result<u8> {
         }
 
         let mutations = vec![
-            defect_mutation(&fields, Some(&row.revision))?,
+            defect_mutation(&fields, Some(row.revision.as_str()))?,
             sighting_mutation(&NewSighting {
                 slug: &args.slug,
                 seen_at: &seen_at,
@@ -934,7 +930,7 @@ fn set(store: &Store, args: SetArgs) -> Result<u8> {
             text.push_str(&note);
         }
         let mutations = vec![
-            defect_mutation(&fields, Some(&row.revision))?,
+            defect_mutation(&fields, Some(row.revision.as_str()))?,
             sighting_mutation(&NewSighting {
                 slug: &args.slug,
                 seen_at: &seen_at,
@@ -1088,7 +1084,7 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
 }
 
 fn census(store: &Store, as_json: bool) -> Result<u8> {
-    // Seven exact keyed counts in one batch request.
+    // Seven keyed reads in one request. The number is the count of keys.
     let reads: Vec<Read> = model::STATES
         .iter()
         .map(|state| Read::by(DEFECT, BY_STATE, Filter::Hash((*state).to_string())))
@@ -1210,59 +1206,6 @@ fn show(store: &Store, args: ShowArgs) -> Result<u8> {
                 println!("{field}: {value}");
             }
         }
-    }
-    Ok(0)
-}
-
-/* ------------------------------------------------------------------ *
- * init
- * ------------------------------------------------------------------ */
-
-/// Declare the two app schemas. A repeat is a no-op: the node reuses a
-/// declaration with the same identity.
-fn init(store: &Store) -> Result<u8> {
-    let client = store.client();
-    let version = client.get("/api/version")?;
-    let api = payload(&version)["api_version"].as_u64();
-    ensure!(
-        api.is_some_and(|api| api >= REQUIRED_API),
-        "LastDB API {REQUIRED_API} or later is required; the node reports API {}",
-        api.map_or_else(|| "unknown".to_string(), |api| api.to_string())
-    );
-    let directory = client.get("/api/schemas")?;
-    ensure!(
-        payload(&directory)["ready"] == true,
-        "the schema directory is not ready"
-    );
-    for declaration in schemas::all() {
-        let name = declaration["name"].as_str().unwrap_or_default().to_string();
-        let expected = schemas::runtime_name(&name);
-        let (status, response) = client.write(
-            "/api/apps/declare-schema",
-            &json!({"app_id": schemas::APP_ID, "schema": declaration}),
-        )?;
-        ensure!(
-            (200..300).contains(&status),
-            "declare {name} -> HTTP {status}: {}",
-            lastdb::truncate(&response.to_string(), 400)
-        );
-        let receipt = payload(&response);
-        let canonical = receipt["canonical"].as_str().unwrap_or_default();
-        ensure!(
-            receipt["app_id"] == schemas::APP_ID && receipt["schema_name"] == expected.as_str(),
-            "the node did not confirm the schema {expected}"
-        );
-        // The commands address the schema by this name. A different runtime
-        // name means an older definition holds it; review it by hand.
-        ensure!(
-            canonical == expected,
-            "the node bound {expected} to '{canonical}'; the commands read and write {expected}"
-        );
-        println!(
-            "declared {expected} identity={} resolution={}",
-            receipt["identity_hash"].as_str().unwrap_or("?"),
-            receipt["resolution"].as_str().unwrap_or("?")
-        );
     }
     Ok(0)
 }

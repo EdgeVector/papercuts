@@ -1,23 +1,26 @@
-//! Keyed reads and native writes over `/api/queries/batch` and
-//! `/api/mutations/batch`.
+//! Keyed reads and conditional writes over `POST /v1/read` and `POST /v1/write`.
 //!
-//! Every read names a key. Independent reads share one batch request. Every
-//! write is one batch that the node commits as a unit, with a durable
-//! receipt.
+//! Every read names a key. Independent reads share one request. Every write
+//! is one list that the node commits as a unit, and the reply comes after
+//! the write is on disk. A condition that fails refuses the whole list with
+//! HTTP 409. The caller reads again.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde_json::{json, Value};
 
-use crate::lastdb::{payload, truncate, Client};
+use crate::lastdb::{truncate, Client};
 use crate::schemas;
 
-/// The node charges one batch call at most this many examined keys.
-const READ_WORK_KEYS: usize = 10_000;
-/// The node accepts at most this many queries in one batch.
+/// The node accepts at most this many reads in one request.
 const MAX_BATCH_QUERIES: usize = 64;
 const MAX_PAGES: usize = 500;
+/// Keys or records asked for in one page of a range.
+const PAGE_LIMIT: usize = 200;
+/// A busy node is retried this many times, the first attempt included.
+const BUSY_ATTEMPTS: u32 = 4;
 
 pub type Fields = BTreeMap<String, String>;
 
@@ -65,17 +68,6 @@ pub enum Filter {
     Prefix(String, String),
 }
 
-impl Filter {
-    fn wire(&self) -> Value {
-        match self {
-            Filter::Hash(hash) => json!({"HashKey": hash}),
-            Filter::Prefix(hash, prefix) => {
-                json!({"HashRangePrefix": {"hash": hash, "prefix": prefix}})
-            }
-        }
-    }
-}
-
 /// One keyed read: a schema, an optional named alternate key, and a filter.
 #[derive(Debug, Clone)]
 pub struct Read {
@@ -101,13 +93,26 @@ impl Read {
         }
     }
 
-    fn wire(&self) -> Value {
+    /// A range read. A hash schema and a hash-range schema both answer
+    /// `range.hash` with the records under that hash, which is the filter
+    /// this app used before.
+    fn wire(&self, limit: usize, cursor: Option<&str>, keys_only: bool) -> Value {
         let mut query = json!({
-            "schema_name": schemas::runtime_name(self.schema),
-            "filter": self.filter.wire(),
+            "schema": schemas::runtime_name(self.schema),
+            "limit": limit,
         });
         if let Some(name) = self.key_name {
-            query["key_name"] = json!(name);
+            query["via"] = json!(name);
+        }
+        query["range"] = match &self.filter {
+            Filter::Hash(hash) => json!({"hash": hash}),
+            Filter::Prefix(hash, prefix) => json!({"hash": hash, "prefix": prefix}),
+        };
+        if let Some(cursor) = cursor {
+            query["cursor"] = json!(cursor);
+        }
+        if keys_only {
+            query["keys_only"] = json!(true);
         }
         query
     }
@@ -119,7 +124,7 @@ impl Read {
 pub struct Row {
     pub key: Key,
     pub fields: Fields,
-    pub revision: Value,
+    pub revision: String,
 }
 
 impl Row {
@@ -159,90 +164,84 @@ impl Store {
     fn batch(&self, queries: &[Value]) -> Result<Vec<Value>> {
         ensure!(
             queries.len() <= MAX_BATCH_QUERIES,
-            "a read batch holds at most {MAX_BATCH_QUERIES} queries"
+            "a read holds at most {MAX_BATCH_QUERIES} queries"
         );
-        let response = self.client.read(
-            "POST",
-            "/api/queries/batch",
-            Some(&json!({"queries": queries})),
-        )?;
-        let results = payload(&response)
-            .get("results")
-            .and_then(Value::as_array)
-            .ok_or_else(|| anyhow!("the read batch has no results"))?;
-        ensure!(
-            results.len() == queries.len(),
-            "the read batch returned {} results for {} queries",
-            results.len(),
-            queries.len()
-        );
-        results
-            .iter()
-            .map(|item| {
-                ensure!(
-                    item["status"]
-                        .as_u64()
-                        .is_some_and(|status| (200..300).contains(&status)),
-                    "a keyed read failed: {}",
-                    truncate(&item.to_string(), 400)
-                );
-                Ok(payload(&item["response"]).clone())
-            })
-            .collect()
+        let mut attempt = 0u32;
+        loop {
+            attempt += 1;
+            let response =
+                self.client
+                    .read("POST", "/v1/read", Some(&json!({"reads": queries})))?;
+            let results = response
+                .get("results")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("the read has no results"))?;
+            ensure!(
+                results.len() == queries.len(),
+                "the read returned {} results for {} queries",
+                results.len(),
+                queries.len()
+            );
+            if results.iter().any(result_is_busy) && attempt < BUSY_ATTEMPTS {
+                std::thread::sleep(backoff(attempt));
+                continue;
+            }
+            return results
+                .iter()
+                .map(|item| {
+                    if let Some(message) = item_error(item) {
+                        bail!("a keyed read failed: {message}");
+                    }
+                    Ok(item.clone())
+                })
+                .collect();
+        }
     }
 
-    /// Run independent keyed reads in shared batch requests. Each read follows
-    /// its cursor until its key is complete or it holds `cap` records.
+    /// Run independent keyed reads in shared requests. Each read follows its
+    /// cursor until its key is complete or it holds `cap` records.
     pub fn read_all(&self, reads: &[Read], cap: usize) -> Result<Vec<Rows>> {
+        ensure!(cap > 0, "a read cap must be at least 1");
+        if reads.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut out: Vec<Rows> = reads.iter().map(|_| Rows::default()).collect();
-        let mut pending: Vec<(usize, Option<Value>)> =
+        let mut pending: Vec<(usize, Option<String>)> =
             (0..reads.len()).map(|index| (index, None)).collect();
         let mut seen = BTreeSet::new();
         for _ in 0..MAX_PAGES {
             if pending.is_empty() {
                 return Ok(out);
             }
-            // Each record costs one address plus the work of each field, and
-            // every query in the batch shares the budget.
-            let widest = pending
-                .iter()
-                .map(|(index, _)| schemas::field_count(reads[*index].schema))
-                .max()
-                .unwrap_or(1);
-            let per_record = 1 + 6 * widest;
-            let limit = (READ_WORK_KEYS / 2 / (per_record * pending.len())).clamp(1, 128);
             let queries: Vec<Value> = pending
                 .iter()
                 .map(|(index, cursor)| {
-                    let mut query = reads[*index].wire();
-                    query["limit"] = json!(limit);
-                    if let Some(cursor) = cursor {
-                        query["cursor"] = cursor.clone();
-                    }
-                    query
+                    let room = cap.saturating_sub(out[*index].rows.len()).max(1);
+                    reads[*index].wire(room.min(PAGE_LIMIT), cursor.as_deref(), false)
                 })
                 .collect();
             let results = self.batch(&queries)?;
             let mut next = Vec::new();
             for ((index, _), response) in pending.iter().zip(&results) {
-                ensure!(response["ok"] == true, "a keyed read did not complete");
                 let target = &mut out[*index];
-                target.rows.extend(parse_rows(response)?);
-                match response.get("has_more").and_then(Value::as_bool) {
-                    Some(false) => {}
-                    Some(true) if target.rows.len() >= cap => target.truncated = true,
-                    Some(true) => {
-                        let cursor = response
-                            .get("next_cursor")
-                            .filter(|value| !value.is_null() && value.as_str() != Some(""))
-                            .context("a keyed read has no continuation cursor")?;
-                        ensure!(
-                            seen.insert((*index, cursor.to_string())),
-                            "a keyed read repeated a cursor"
-                        );
-                        next.push((*index, Some(cursor.clone())));
-                    }
-                    None => bail!("a keyed read has no completion flag"),
+                let mut parsed = parse_rows(response)?;
+                let room = cap.saturating_sub(target.rows.len());
+                let more = next_cursor(response)?;
+                if parsed.len() > room {
+                    parsed.truncate(room);
+                    target.rows.extend(parsed);
+                    target.truncated = true;
+                    continue;
+                }
+                target.rows.extend(parsed);
+                if more.is_some() && target.rows.len() >= cap {
+                    target.truncated = true;
+                } else if let Some(cursor) = more {
+                    ensure!(
+                        seen.insert((*index, cursor.clone())),
+                        "a keyed read repeated a cursor"
+                    );
+                    next.push((*index, Some(cursor)));
                 }
             }
             pending = next;
@@ -250,67 +249,131 @@ impl Store {
         bail!("a keyed read exceeds {MAX_PAGES} pages")
     }
 
-    /// The exact count of each keyed read, in one batch request. No record
-    /// leaves the node.
+    /// The count of each keyed read. The app API has no count form, so this
+    /// pages a `keys_only` range and counts the keys. A failed or unfinished
+    /// page is an error, and the caller prints no number.
     pub fn count(&self, reads: &[Read]) -> Result<Vec<u64>> {
         if reads.is_empty() {
             return Ok(Vec::new());
         }
-        let queries: Vec<Value> = reads
-            .iter()
-            .map(|read| {
-                let mut query = read.wire();
-                query["response_format"] = json!("count");
-                query
-            })
-            .collect();
-        self.batch(&queries)?
-            .iter()
-            .map(|response| {
-                ensure!(
-                    response["exact"] == true,
-                    "the node did not return an exact keyed count"
-                );
-                response["total_count"]
-                    .as_u64()
-                    .context("the keyed count has no total")
-            })
-            .collect()
+        let mut totals = vec![0u64; reads.len()];
+        let mut pending: Vec<(usize, Option<String>)> =
+            (0..reads.len()).map(|index| (index, None)).collect();
+        let mut seen = BTreeSet::new();
+        for _ in 0..MAX_PAGES {
+            if pending.is_empty() {
+                return Ok(totals);
+            }
+            let queries: Vec<Value> = pending
+                .iter()
+                .map(|(index, cursor)| reads[*index].wire(PAGE_LIMIT, cursor.as_deref(), true))
+                .collect();
+            let results = self.batch(&queries)?;
+            let mut next = Vec::new();
+            for ((index, _), response) in pending.iter().zip(&results) {
+                let keys = response
+                    .get("keys")
+                    .and_then(Value::as_array)
+                    .context("a keyed count has no key array")?;
+                totals[*index] = totals[*index].saturating_add(keys.len() as u64);
+                if let Some(cursor) = next_cursor(response)? {
+                    ensure!(
+                        seen.insert((*index, cursor.clone())),
+                        "a keyed read repeated a cursor"
+                    );
+                    next.push((*index, Some(cursor)));
+                }
+            }
+            pending = next;
+        }
+        bail!("a keyed read exceeds {MAX_PAGES} pages")
     }
 
-    /// One native batch. The node commits every mutation in it as a unit and
-    /// acknowledges after the flush to disk.
+    /// One app API write. The node commits every mutation in the list as a
+    /// unit and replies after the write is on disk.
     pub fn write(&self, mutations: Vec<Value>) -> Result<WriteOutcome> {
         let count = mutations.len();
+        ensure!(count > 0, "a write holds at least one mutation");
         let (status, response) = self
             .client
-            .write("/api/mutations/batch", &json!({"mutations": mutations}))
+            .write("/v1/write", &json!({"mutations": mutations}))
             .context("LastDB did not confirm the write; read the record before a retry")?;
-        let receipt = payload(&response);
         if status == 409 {
-            return Ok(WriteOutcome::Conflict(truncate(&receipt.to_string(), 300)));
+            return Ok(WriteOutcome::Conflict(truncate(&response.to_string(), 300)));
         }
         ensure!(
             status == 200,
             "write -> HTTP {status}: {}",
-            truncate(&receipt.to_string(), 400)
+            truncate(&response.to_string(), 400)
         );
+        let revisions = response.get("revisions").and_then(Value::as_array);
         ensure!(
-            receipt["durability"] == "durable"
-                && receipt["count"].as_u64() == Some(count as u64)
-                && receipt["mutation_ids"]
-                    .as_array()
-                    .is_some_and(|ids| ids.len() == count),
-            "LastDB did not return a durable receipt for the write: {}",
-            truncate(&receipt.to_string(), 300)
+            response.get("written").and_then(Value::as_u64) == Some(count as u64)
+                && revisions.is_some_and(|ids| {
+                    ids.len() == count
+                        && ids
+                            .iter()
+                            .all(|id| id.as_str().is_some_and(|text| !text.is_empty()))
+                }),
+            "LastDB did not confirm the write: {}",
+            truncate(&response.to_string(), 300)
         );
         Ok(WriteOutcome::Done)
     }
 }
 
+fn backoff(attempt: u32) -> Duration {
+    Duration::from_millis(50 * 2u64.pow(attempt.saturating_sub(1).min(4)))
+}
+
+fn result_is_busy(item: &Value) -> bool {
+    let Some(error) = item.get("error") else {
+        return false;
+    };
+    if error.get("code").and_then(Value::as_str) == Some("busy") {
+        return true;
+    }
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    message.contains("service_timeout")
+        || message.contains("too many concurrent reads")
+        || message.contains("node is busy")
+        || message.contains("handler deadline exceeded")
+}
+
+fn item_error(item: &Value) -> Option<String> {
+    let error = item.get("error")?;
+    if error.is_null() {
+        return None;
+    }
+    Some(format!(
+        "{}: {}",
+        error.get("code").and_then(Value::as_str).unwrap_or("error"),
+        error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("a keyed read failed")
+    ))
+}
+
+fn next_cursor(response: &Value) -> Result<Option<String>> {
+    match response.get("next_cursor") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if text.is_empty() => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(other) => bail!(
+            "a keyed read has a bad cursor: {}",
+            truncate(&other.to_string(), 80)
+        ),
+    }
+}
+
 fn parse_rows(response: &Value) -> Result<Vec<Row>> {
     response
-        .get("results")
+        .get("records")
         .and_then(Value::as_array)
         .context("a keyed read has no record array")?
         .iter()
@@ -319,13 +382,14 @@ fn parse_rows(response: &Value) -> Result<Vec<Row>> {
                 .get("key")
                 .and_then(Key::from_wire)
                 .context("a record has no primary key")?;
-            let revision = value.get("revision").cloned().unwrap_or(Value::Null);
-            ensure!(
-                revision.as_str().is_some_and(|text| !text.is_empty()),
-                "a record has no revision"
-            );
+            let revision = value
+                .get("revision")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .context("a record has no revision")?
+                .to_string();
             let fields = value
-                .get("fields")
+                .get("record")
                 .and_then(Value::as_object)
                 .context("a record has no fields")?
                 .iter()
@@ -346,14 +410,14 @@ fn parse_rows(response: &Value) -> Result<Vec<Row>> {
         .collect()
 }
 
-/// One mutation of a native batch. `expected` is `None` for a create (the key
-/// must be absent) and the read revision for a replace.
+/// One mutation of an app API write. `revision` is `None` for a create (no
+/// record holds the key) and the read revision for a replace.
 pub fn mutation(
     schema: &str,
     key: &Key,
     record: &Fields,
     alternates: Value,
-    expected: Option<&Value>,
+    revision: Option<&str>,
 ) -> Value {
     let complete: serde_json::Map<String, Value> = schemas::fields(schema)
         .into_iter()
@@ -362,18 +426,22 @@ pub fn mutation(
             (field.to_string(), Value::String(value))
         })
         .collect();
-    let (mutation_type, condition) = match expected {
-        Some(revision) => ("replace", json!({"type": "revision", "revision": revision})),
-        None => ("create", json!({"type": "absent"})),
-    };
-    json!({
-        "type": "mutation",
+    let mut body = json!({
         "schema": schemas::runtime_name(schema),
-        "key_value": key.wire(),
-        "record": complete,
-        "alternates": alternates,
-        "mutation_type": mutation_type,
-        "expected": condition,
-        "durability": "durable",
-    })
+        "key": key.wire(),
+        "record": Value::Object(complete),
+    });
+    match revision {
+        Some(revision) => {
+            body["op"] = json!("replace");
+            body["revision"] = json!(revision);
+        }
+        None => {
+            body["op"] = json!("create");
+        }
+    }
+    if alternates.as_object().is_some_and(|map| !map.is_empty()) {
+        body["alternates"] = alternates;
+    }
+    body
 }

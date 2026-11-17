@@ -19,8 +19,9 @@
 //! `Defect` is one schema with four named alternate keys. It has no
 //! projection schema. The declaration states the kind and range type of each
 //! key (`record_keys`). The app sends the primary key and every alternate
-//! address in one native write, so a state change moves the record's
-//! addresses in the same transaction as its field values.
+//! address in one write, so a state change moves the record's addresses in
+//! the same transaction as its field values. The installer places the
+//! schemas. The app does not declare them when it runs.
 
 use std::sync::OnceLock;
 
@@ -76,8 +77,4 @@ pub fn fields(name: &str) -> Vec<&'static str> {
         .and_then(|schema| schema["fields"].as_array())
         .map(|fields| fields.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default()
-}
-
-pub fn field_count(name: &str) -> usize {
-    fields(name).len()
 }
