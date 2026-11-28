@@ -12,13 +12,13 @@ echo "== manifest =="
 want_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
 jq -e --arg version "$want_version" '
   .app_id == "papercuts" and .version == $version
-  and (.schemas | map(.name) == ["Defect", "Sighting"])
+  and (.schemas | map(.name) == ["Defect", "Sighting", "StateCount"])
   and (.schemas | all(. as $s | ($s.fields | all(. as $f | $s.field_types[$f] != null and $s.field_descriptions[$f] != null))))
   and (.install.links == [{"source": "dist/papercut", "command": "papercut"}])
   and ([.install.prepare[], .install.probe[], .install.post_install[]] | all(.timeout_s >= 1 and .timeout_s <= 600))
   and (.install.probe | map(.argv) == [["./dist/papercut", "--version"]])
-  and (.access.read == ["papercuts/Defect", "papercuts/Sighting"])
-  and (.access.write == ["papercuts/Defect", "papercuts/Sighting"])
+  and (.access.read == ["papercuts/Defect", "papercuts/Sighting", "papercuts/StateCount"])
+  and (.access.write == ["papercuts/Defect", "papercuts/Sighting", "papercuts/StateCount"])
   and (.access.extensions == [])
 ' lastdb-app.json >/dev/null || {
   echo "lastdb-app.json: wrong app, version, schema list, access, probe, an untyped field, or a step timeout outside 1..600 seconds" >&2
@@ -39,7 +39,7 @@ if [ "$got_version" != "papercut $want_version" ]; then
   exit 1
 fi
 # The binary reads its declarations from the manifest at compile time.
-./target/release/papercut schemas | jq -e 'length == 2' >/dev/null
+./target/release/papercut schemas | jq -e 'length == 3' >/dev/null
 
 case "$(head -n 1 .last-stack/pr-venue)" in
   github) ;;

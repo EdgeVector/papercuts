@@ -1,6 +1,6 @@
 {
   "app_id": "papercuts",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "source": "https://github.com/EdgeVector/papercuts.git",
   "metadata": {
     "display_name": "Papercuts",
@@ -43,11 +43,13 @@
   "access": {
     "read": [
       "papercuts/Defect",
-      "papercuts/Sighting"
+      "papercuts/Sighting",
+      "papercuts/StateCount"
     ],
     "write": [
       "papercuts/Defect",
-      "papercuts/Sighting"
+      "papercuts/Sighting",
+      "papercuts/StateCount"
     ],
     "extensions": []
   },
@@ -359,6 +361,46 @@
         "after_fix": 1,
         "text": 1,
         "ref": 1
+      }
+    },
+    {
+      "name": "StateCount",
+      "owner_app_id": "papercuts",
+      "descriptive_name": "StateCount",
+      "purpose_statement": "The number of papercuts in one lifecycle state. One record per state; the state is the key. Each write that creates a Defect or moves it to another state changes these records in the same request, at the revision it read. papercut census reads them by key. papercut recount writes the exact numbers from the Defect keys. Not a knowledge document.",
+      "schema_type": "Hash",
+      "fields": [
+        "state",
+        "count"
+      ],
+      "field_types": {
+        "state": "String",
+        "count": "String"
+      },
+      "field_descriptions": {
+        "state": "the lifecycle state a papercut count record counts: open | partial | fixed | verified | wontfix | retired | duplicate; primary key",
+        "count": "the decimal number of papercuts in the state of a papercut count record"
+      },
+      "field_classifications": {},
+      "field_data_classifications": {
+        "state": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        },
+        "count": {
+          "sensitivity_level": 0,
+          "data_domain": "general"
+        }
+      },
+      "record_keys": {
+        "primary": {
+          "kind": "hash"
+        },
+        "alternates": {}
+      },
+      "field_versions": {
+        "state": 1,
+        "count": 1
       }
     }
   ]
