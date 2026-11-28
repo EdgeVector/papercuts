@@ -5,6 +5,7 @@
 //! It answers `new`, `known`, `regression` or `reopened`, and records the
 //! sighting in the same call.
 
+mod counts;
 mod lastdb;
 mod model;
 mod schemas;
@@ -12,17 +13,23 @@ mod store;
 
 use std::io::Read as _;
 use std::process::ExitCode;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
 
+use crate::counts::Counts;
 use crate::lastdb::Client;
-use crate::schemas::{BY_COMPONENT, BY_GOAL, BY_STATE, BY_SYMPTOM, DEFECT, SEPARATOR, SIGHTING};
-use crate::store::{Fields, Filter, Key, Read, Row, Store, WriteOutcome};
+use crate::schemas::{
+    BY_COMPONENT, BY_GOAL, BY_STATE, BY_SYMPTOM, DEFECT, SEPARATOR, SIGHTING, STATE_COUNT,
+};
+use crate::store::{Fields, Filter, Key, Read, Row, Rows, Store, WriteOutcome};
 
-/// A write that loses a race reads again this many times.
-const WRITE_ATTEMPTS: usize = 4;
+/// A write that loses a race reads again this many times. Every new papercut
+/// and every state change also changes the count records, so concurrent
+/// commands meet there; a short random pause spreads the retries.
+const WRITE_ATTEMPTS: usize = 8;
 /// The similarity check reads at most this many papercuts per state.
 const SIMILAR_CAP: usize = 200;
 /// Exit status when `file` finds similar papercuts and writes nothing.
@@ -51,8 +58,11 @@ enum Command {
     Set(SetArgs),
     /// List papercuts by state, component or goal. Never prints a symptom.
     List(ListArgs),
-    /// Count papercuts in each state.
+    /// Count papercuts in each state. Seven reads by key of the count records.
     Census(JsonFlag),
+    /// Write the exact count of each state from the papercut keys. Run it when
+    /// a count record is missing or a count is in doubt. It is safe to repeat.
+    Recount(JsonFlag),
     /// List the sightings of one papercut, oldest first.
     Sightings(SightingsArgs),
     /// Print the count for a state and severities. Exits non-zero when the read fails.
@@ -246,7 +256,7 @@ fn main() -> ExitCode {
         Err(error) => {
             let text = format!("{error:#}");
             eprintln!("papercut: error: {text}");
-            if text.contains("no schema is named") {
+            if text.contains("no schema is named") || text.contains("App schema not loaded") {
                 eprintln!(
                     "papercut: the app schemas are not on this node. The installer places them from lastdb-app.json. On the primary that needs Tom's approval."
                 );
@@ -269,14 +279,21 @@ fn run(command: Command) -> Result<u8> {
         Command::Set(args) => set(&store, args),
         Command::List(args) => list(&store, args),
         Command::Census(args) => census(&store, args.json),
+        Command::Recount(args) => recount(&store, args.json),
         Command::Sightings(args) => sightings(&store, args),
         Command::Count(args) => count(&store, args),
         Command::Show(args) => show(&store, args),
         Command::Ping => {
-            // One read proves the socket, the app id when the launcher set
-            // one, and the schema. The key is not a papercut slug; an empty
-            // result is a healthy node.
-            store.read_all(&[Read::primary(DEFECT, "_papercut_ping")], 1)?;
+            // One request proves the socket, the app id when the launcher set
+            // one, and the schemas. The Defect key is not a papercut slug; an
+            // empty result is a healthy node.
+            store.read_all(
+                &[
+                    Read::key(DEFECT, "_papercut_ping"),
+                    Read::key(STATE_COUNT, "open"),
+                ],
+                1,
+            )?;
             println!("ok {}", store.client().socket_path().display());
             Ok(0)
         }
@@ -322,12 +339,37 @@ fn csv(value: &str) -> Vec<String> {
 }
 
 fn defect_by_slug(store: &Store, slug: &str) -> Result<Option<Row>> {
-    let mut rows = store.read_all(&[Read::primary(DEFECT, slug)], 2)?;
+    let mut rows = store.read_all(&[Read::key(DEFECT, slug)], 1)?;
     Ok(rows.remove(0).rows.into_iter().next())
 }
 
 fn require_defect(store: &Store, slug: &str) -> Result<Row> {
     defect_by_slug(store, slug)?.with_context(|| format!("no papercut '{slug}'"))
+}
+
+/// Run `reads` and the seven count reads in one request. A command that may
+/// write reads the counts with its papercut, so the write can change them at
+/// the revisions it read.
+fn read_with_counts(store: &Store, reads: Vec<Read>, cap: usize) -> Result<(Vec<Rows>, Counts)> {
+    let asked = reads.len();
+    let mut all = reads;
+    all.extend(counts::reads());
+    let mut found = store.read_all(&all, cap)?;
+    let counted = found.split_off(asked);
+    Ok((found, Counts::from_rows(counted)?))
+}
+
+/// Before each attempt after the first: a short pause with a random part, so
+/// two commands that lost the same race do not meet again at once.
+fn pause_before_retry(attempt: usize) {
+    if attempt == 0 {
+        return;
+    }
+    let spread = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| u64::from(since.subsec_nanos()) % 40);
+    let base = 10 * attempt.min(8) as u64;
+    std::thread::sleep(Duration::from_millis(base + spread));
 }
 
 fn defect_mutation(fields: &Fields, revision: Option<&str>) -> Result<Value> {
@@ -423,9 +465,15 @@ struct SightInput<'a> {
 }
 
 /// Record one sighting on a known papercut and apply the state rule of the
-/// design (section 4.4). One write holds the Sighting and the Defect with
-/// its alternate addresses. `None` means the write lost a race.
-fn sight(store: &Store, start: Row, input: &SightInput) -> Result<Option<Sighted>> {
+/// design (section 4.4). One write holds the Sighting, the Defect with its
+/// alternate addresses, and the counts when the state changes. `None` means
+/// the write lost a race.
+fn sight(
+    store: &Store,
+    start: Row,
+    counts: &Counts,
+    input: &SightInput,
+) -> Result<Option<Sighted>> {
     let named = start.get("slug").to_string();
     let mut row = start;
     // A sighting of a duplicate belongs to the papercut it repeats.
@@ -470,7 +518,7 @@ fn sight(store: &Store, start: Row, input: &SightInput) -> Result<Option<Sighted
     } else {
         input.sighting_type
     };
-    let mutations = vec![
+    let mut mutations = vec![
         defect_mutation(&fields, Some(row.revision.as_str()))?,
         sighting_mutation(&NewSighting {
             slug: &slug,
@@ -482,6 +530,7 @@ fn sight(store: &Store, start: Row, input: &SightInput) -> Result<Option<Sighted
             reference: input.reference,
         })?,
     ];
+    mutations.extend(counts.moved(Some(&previous_state), effect.state)?);
     match store.write(mutations)? {
         WriteOutcome::Conflict(_) => Ok(None),
         WriteOutcome::Done => Ok(Some(Sighted {
@@ -565,17 +614,15 @@ fn file(store: &Store, args: FileArgs) -> Result<u8> {
     let who = reporter(args.reporter.as_deref());
     let hash = model::symptom_hash(symptom);
 
-    for _ in 0..WRITE_ATTEMPTS {
-        // Exact dedupe: one read by the symptom key.
-        let known = store
-            .read_all(
-                &[Read::by(DEFECT, BY_SYMPTOM, Filter::Hash(hash.clone()))],
-                2,
-            )?
-            .remove(0)
-            .rows
-            .into_iter()
-            .next();
+    for attempt in 0..WRITE_ATTEMPTS {
+        pause_before_retry(attempt);
+        // Exact dedupe: one read by the symptom key, with the counts.
+        let (mut found, counts) = read_with_counts(
+            store,
+            vec![Read::by(DEFECT, BY_SYMPTOM, Filter::Hash(hash.clone()))],
+            2,
+        )?;
+        let known = found.remove(0).rows.into_iter().next();
         if let Some(row) = known {
             let input = SightInput {
                 reporter: &who,
@@ -583,7 +630,7 @@ fn file(store: &Store, args: FileArgs) -> Result<u8> {
                 text: &text,
                 reference: &args.reference,
             };
-            match sight(store, row, &input)? {
+            match sight(store, row, &counts, &input)? {
                 Some(sighted) => {
                     print_sighted(&sighted, args.json)?;
                     return Ok(0);
@@ -624,7 +671,7 @@ fn file(store: &Store, args: FileArgs) -> Result<u8> {
         put("last_seen_at", &seen_at);
         put("created_at", &seen_at);
         put("updated_at", &seen_at);
-        let mutations = vec![
+        let mut mutations = vec![
             defect_mutation(&fields, None)?,
             sighting_mutation(&NewSighting {
                 slug: &slug,
@@ -636,6 +683,7 @@ fn file(store: &Store, args: FileArgs) -> Result<u8> {
                 reference: &args.reference,
             })?,
         ];
+        mutations.extend(counts.moved(None, "open")?);
         match store.write(mutations)? {
             WriteOutcome::Done => {
                 if args.json {
@@ -725,9 +773,17 @@ fn see(store: &Store, args: SeeArgs) -> Result<u8> {
         text: &text,
         reference: &args.reference,
     };
-    for _ in 0..WRITE_ATTEMPTS {
-        let row = require_defect(store, &args.slug)?;
-        if let Some(sighted) = sight(store, row, &input)? {
+    for attempt in 0..WRITE_ATTEMPTS {
+        pause_before_retry(attempt);
+        let (mut found, counts) =
+            read_with_counts(store, vec![Read::key(DEFECT, args.slug.clone())], 1)?;
+        let row = found
+            .remove(0)
+            .rows
+            .into_iter()
+            .next()
+            .with_context(|| format!("no papercut '{}'", args.slug))?;
+        if let Some(sighted) = sight(store, row, &counts, &input)? {
             print_sighted(&sighted, args.json)?;
             return Ok(0);
         }
@@ -777,13 +833,14 @@ fn close(store: &Store, args: CloseArgs) -> Result<u8> {
     }
     let who = reporter(args.reporter.as_deref());
 
-    for _ in 0..WRITE_ATTEMPTS {
-        // The papercut and the duplicate target share one batch read.
-        let mut reads = vec![Read::primary(DEFECT, args.slug.clone())];
+    for attempt in 0..WRITE_ATTEMPTS {
+        pause_before_retry(attempt);
+        // The papercut, the duplicate target and the counts share one read.
+        let mut reads = vec![Read::key(DEFECT, args.slug.clone())];
         if let Some(target) = &duplicate_of {
-            reads.push(Read::primary(DEFECT, target.clone()));
+            reads.push(Read::key(DEFECT, target.clone()));
         }
-        let mut found = store.read_all(&reads, 2)?;
+        let (mut found, counts) = read_with_counts(store, reads, 1)?;
         if let Some(target) = &duplicate_of {
             let row = found
                 .pop()
@@ -822,7 +879,7 @@ fn close(store: &Store, args: CloseArgs) -> Result<u8> {
             put("after_fix_at", "");
         }
 
-        let mutations = vec![
+        let mut mutations = vec![
             defect_mutation(&fields, Some(row.revision.as_str()))?,
             sighting_mutation(&NewSighting {
                 slug: &args.slug,
@@ -834,6 +891,7 @@ fn close(store: &Store, args: CloseArgs) -> Result<u8> {
                 reference: &args.reference,
             })?,
         ];
+        mutations.extend(counts.moved(Some(&previous_state), &args.state)?);
         if let WriteOutcome::Done = store.write(mutations)? {
             if args.json {
                 println!(
@@ -891,8 +949,16 @@ fn set(store: &Store, args: SetArgs) -> Result<u8> {
         ("goal_slug", args.goal.clone()),
     ];
 
-    for _ in 0..WRITE_ATTEMPTS {
-        let row = require_defect(store, &args.slug)?;
+    for attempt in 0..WRITE_ATTEMPTS {
+        pause_before_retry(attempt);
+        let (mut found, counts) =
+            read_with_counts(store, vec![Read::key(DEFECT, args.slug.clone())], 1)?;
+        let row = found
+            .remove(0)
+            .rows
+            .into_iter()
+            .next()
+            .with_context(|| format!("no papercut '{}'", args.slug))?;
         let previous_state = row.get("state").to_string();
         let mut fields = row.fields.clone();
         let mut changes = Vec::new();
@@ -930,7 +996,7 @@ fn set(store: &Store, args: SetArgs) -> Result<u8> {
             }
             text.push_str(&note);
         }
-        let mutations = vec![
+        let mut mutations = vec![
             defect_mutation(&fields, Some(row.revision.as_str()))?,
             sighting_mutation(&NewSighting {
                 slug: &args.slug,
@@ -942,6 +1008,7 @@ fn set(store: &Store, args: SetArgs) -> Result<u8> {
                 reference: &args.reference,
             })?,
         ];
+        mutations.extend(counts.moved(Some(&previous_state), &state)?);
         if let WriteOutcome::Done = store.write(mutations)? {
             if args.json {
                 println!(
@@ -1085,12 +1152,9 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
 }
 
 fn census(store: &Store, as_json: bool) -> Result<u8> {
-    // Seven keyed reads in one request. The number is the count of keys.
-    let reads: Vec<Read> = model::STATES
-        .iter()
-        .map(|state| Read::by(DEFECT, BY_STATE, Filter::Hash((*state).to_string())))
-        .collect();
-    let counts = store.count(&reads)?;
+    // Seven reads by key in one request, one count record per state. A
+    // missing record is an error that names `papercut recount`; no zero.
+    let counts = Counts::from_rows(store.read_all(&counts::reads(), 1)?)?.all()?;
     let total: u64 = counts.iter().sum();
     if as_json {
         let mut object = serde_json::Map::new();
@@ -1106,6 +1170,60 @@ fn census(store: &Store, as_json: bool) -> Result<u8> {
         println!("total\t{total}");
     }
     Ok(0)
+}
+
+/// Write the exact count of each state. The command reads the count records
+/// first, then counts the `Defect` keys of each state, then writes all seven
+/// counts in one write at the revisions it read. A papercut that changed
+/// state in between changed a count record, so the write fails with HTTP 409
+/// and the command counts again. Running it again writes the same numbers.
+fn recount(store: &Store, as_json: bool) -> Result<u8> {
+    let reads: Vec<Read> = model::STATES
+        .iter()
+        .map(|state| Read::by(DEFECT, BY_STATE, Filter::Hash((*state).to_string())))
+        .collect();
+    for attempt in 0..WRITE_ATTEMPTS {
+        pause_before_retry(attempt);
+        let held = Counts::from_rows(store.read_all(&counts::reads(), 1)?)?;
+        let totals = store.count(&reads)?;
+        match store.write(held.exact(&totals)?)? {
+            WriteOutcome::Done => {
+                let previous = held.previous();
+                let total: u64 = totals.iter().sum();
+                if as_json {
+                    let mut now = serde_json::Map::new();
+                    let mut before = serde_json::Map::new();
+                    for ((state, count), was) in model::STATES.iter().zip(&totals).zip(&previous) {
+                        now.insert((*state).to_string(), json!(count));
+                        before.insert((*state).to_string(), json!(was));
+                    }
+                    println!(
+                        "{}",
+                        json!({"result": "recounted", "counts": now, "previous": before,
+                               "total": total})
+                    );
+                } else {
+                    for ((state, count), was) in model::STATES.iter().zip(&totals).zip(&previous) {
+                        match was {
+                            Some(was) if was == count => println!("{state}\t{count}"),
+                            Some(was) => println!("{state}\t{count}\t(was {was})"),
+                            None => println!("{state}\t{count}\t(was missing)"),
+                        }
+                    }
+                    println!("total\t{total}");
+                }
+                return Ok(0);
+            }
+            WriteOutcome::Conflict(detail) => {
+                eprintln!(
+                    "papercut: a count changed during the recount ({detail}); counting again"
+                );
+            }
+        }
+    }
+    bail!(
+        "the counts changed during each of {WRITE_ATTEMPTS} attempts; run `papercut recount` again"
+    )
 }
 
 /// The gate read. Any failed read is an error, so the process exits non-zero
@@ -1146,8 +1264,8 @@ fn sightings(store: &Store, args: SightingsArgs) -> Result<u8> {
     ensure!(args.limit > 0, "--limit must be at least 1");
     let mut found = store.read_all(
         &[
-            Read::primary(DEFECT, args.slug.clone()),
-            Read::primary(SIGHTING, args.slug.clone()),
+            Read::key(DEFECT, args.slug.clone()),
+            Read::under(SIGHTING, args.slug.clone()),
         ],
         args.limit,
     )?;

@@ -62,6 +62,9 @@ impl Key {
 
 #[derive(Debug, Clone)]
 pub enum Filter {
+    /// One record by its primary key. The read sends `key` with no range,
+    /// limit or cursor, so the node answers it on its point path.
+    Key(Key),
     /// Every record under one hash.
     Hash(String),
     /// The records under one hash whose range starts with a prefix.
@@ -77,7 +80,17 @@ pub struct Read {
 }
 
 impl Read {
-    pub fn primary(schema: &'static str, hash: impl Into<String>) -> Self {
+    /// One record of a hash schema, by its primary key: a point read.
+    pub fn key(schema: &'static str, hash: impl Into<String>) -> Self {
+        Self {
+            schema,
+            key_name: None,
+            filter: Filter::Key(Key::hash(hash)),
+        }
+    }
+
+    /// Every record under one hash of a hash-range schema, a page at a time.
+    pub fn under(schema: &'static str, hash: impl Into<String>) -> Self {
         Self {
             schema,
             key_name: None,
@@ -93,10 +106,21 @@ impl Read {
         }
     }
 
-    /// A range read. A hash schema and a hash-range schema both answer
-    /// `range.hash` with the records under that hash, which is the filter
-    /// this app used before.
+    /// The wire form of one read. A point read carries only the schema and
+    /// the key: one record, no page. A range read carries the page limit and
+    /// the cursor, and `via` when it uses a named alternate key.
     fn wire(&self, limit: usize, cursor: Option<&str>, keys_only: bool) -> Value {
+        if let Filter::Key(key) = &self.filter {
+            debug_assert!(self.key_name.is_none() && cursor.is_none() && !keys_only);
+            let mut wire_key = json!({"hash": key.hash});
+            if let Some(range) = &key.range {
+                wire_key["range"] = json!(range);
+            }
+            return json!({
+                "schema": schemas::runtime_name(self.schema),
+                "key": wire_key,
+            });
+        }
         let mut query = json!({
             "schema": schemas::runtime_name(self.schema),
             "limit": limit,
@@ -105,6 +129,7 @@ impl Read {
             query["via"] = json!(name);
         }
         query["range"] = match &self.filter {
+            Filter::Key(_) => unreachable!("a point read returned above"),
             Filter::Hash(hash) => json!({"hash": hash}),
             Filter::Prefix(hash, prefix) => json!({"hash": hash, "prefix": prefix}),
         };
@@ -249,13 +274,19 @@ impl Store {
         bail!("a keyed read exceeds {MAX_PAGES} pages")
     }
 
-    /// The count of each keyed read. The app API has no count form, so this
+    /// The count of each keyed range. The app API has no count form, so this
     /// pages a `keys_only` range and counts the keys. A failed or unfinished
     /// page is an error, and the caller prints no number.
     pub fn count(&self, reads: &[Read]) -> Result<Vec<u64>> {
         if reads.is_empty() {
             return Ok(Vec::new());
         }
+        ensure!(
+            reads
+                .iter()
+                .all(|read| !matches!(read.filter, Filter::Key(_))),
+            "a keyed count takes a range, not a point read"
+        );
         let mut totals = vec![0u64; reads.len()];
         let mut pending: Vec<(usize, Option<String>)> =
             (0..reads.len()).map(|index| (index, None)).collect();

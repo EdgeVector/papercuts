@@ -4,8 +4,8 @@ A LastDB app that records papercuts. A papercut is friction you hit during real
 work: a tool that misbehaves, a confusing error, a stale rule, a manual
 workaround.
 
-The model is a small `Defect` record plus an append-only `Sighting` list. The
-command is `papercut`. The app depends on the LastDB daemon and nothing else.
+The model is a small `Defect` record plus an append-only `Sighting` list, and
+one `StateCount` record per state. The command is `papercut`. The app depends on the LastDB daemon and nothing else.
 
 Designs (in the brain): `design-papercut-defect-app-20261012`, amended by
 section 6 of `design-dev-loop-one-owner-goal-papercut-20261116`.
@@ -52,7 +52,8 @@ same problem, or repeat the command with `--new` for a different one.
 | `papercut close <slug> --state <s> --evidence "..."` | `fixed`, `verified`, `wontfix`, `retired` or `duplicate`. |
 | `papercut set <slug>` | Change severity, component, title, repo, kind, tags or goal. `--state open` or `partial`. |
 | `papercut list` | By state (default `open`), `--severity p0,p1`, `--component`, or `--goal`. Never prints a symptom. |
-| `papercut census` | The count in each state. Seven keyed reads, one per state. |
+| `papercut census` | The count in each state. Seven reads by key of the `StateCount` records. |
+| `papercut recount` | Writes the exact count of each state from the `Defect` keys. Safe to repeat. |
 | `papercut sightings <slug>` | The sightings of one papercut, oldest first. |
 | `papercut count --state open --severity p0,p1` | Prints one number. Exits non-zero when the read fails, and then prints no number. |
 | `papercut show <slug>` | One papercut. |
@@ -70,26 +71,43 @@ key, or a range under one hash.
 |---|---|
 | One papercut | `Defect` by `slug` |
 | Exact dedupe | `Defect`, key `by_symptom`, hash = `symptom_hash` |
-| List, census, the p0 and p1 gate | `Defect`, key `by_state`, hash = `state`, range = `<severity>#<slug>` |
+| List, the p0 and p1 gate, recount | `Defect`, key `by_state`, hash = `state`, range = `<severity>#<slug>` |
 | One component, one state | `Defect`, key `by_component`, hash = `component`, range = `<state>#<slug>` |
 | Members of a repair goal | `Defect`, key `by_goal`, hash = `goal_slug`, range = `slug` (absent when empty) |
 | Sightings of one papercut | `Sighting`, hash = `slug`, range = `<seen_at>#<reporter>#<4 hex>` |
+| Census | `StateCount` by `state`, one record per state |
 
 `Defect` is one schema with four named alternate keys. There is no projection
 schema. The declaration (`record_keys` in `lastdb-app.json`) states the kind and
 range type of each key. The app composes each alternate address, for example
 `<severity>#<slug>`, and sends it with the record in one write. A state
 change therefore moves the record's addresses in the same transaction as its
-field values.
+field values. `StateCount` is not a projection of `Defect`: it holds no copy of
+a `Defect` field, only the number of papercuts in each state.
 
 - Each command sends its independent reads in one `POST /v1/read` request.
 - Each change is one `POST /v1/write` request. The reply comes after the write
-  is on disk. A `file` writes the `Defect` and its first `Sighting` together.
+  is on disk. A `file` writes the `Defect`, its first `Sighting` and the
+  `open` count together.
   The command fails when the node does not confirm every mutation.
 - A new record is a `create`. A change is a `replace` at the revision the
   command read. A lost race is HTTP 409. The command reads again.
-- `census` and `count` ask for keys only and count them. The app API has no
-  count route.
+- A read of one papercut by slug, and of one count, sends `key` with no range
+  and no limit, so the node answers it on its point path.
+- `census` reads the seven `StateCount` records by key. Each write that creates
+  a papercut or changes its state also replaces the two counts it moves, at the
+  revisions the command read, in the same `/v1/write` request. A concurrent
+  command that changed a count first makes the write fail with HTTP 409, and
+  the command reads again, so no count is lost.
+- The app does not recompute a count by itself and has no second read path.
+  When a count record is missing, `census` and a write that would change that
+  count fail with a message that names `papercut recount`. `recount` reads the
+  count records, counts the `Defect` keys of each state, and writes all seven
+  counts in one write at the revisions it read. A change in between fails that
+  write, and it counts again. Run it after the first install of `StateCount`,
+  and whenever a count is in doubt.
+- `count` (the p0 and p1 gate) asks for keys only and counts them. The app API
+  has no count route.
 - Every request carries `X-LastDB-Client: papercut`. A launched app also sends
   `X-LastDB-App` with its app id.
 - Limits: title 300 bytes, symptom 2 KiB, sighting text 8 KiB.

@@ -11,16 +11,22 @@
 //! |---|---|
 //! | one papercut | `Defect` by `slug` |
 //! | exact dedupe on file | `Defect`, key `by_symptom`, hash = `symptom_hash` |
-//! | list, census, the p0 and p1 gate | `Defect`, key `by_state`, hash = `state`, range = `<severity>#<slug>` |
+//! | list, the p0 and p1 gate, recount | `Defect`, key `by_state`, hash = `state`, range = `<severity>#<slug>` |
 //! | one component, one state | `Defect`, key `by_component`, hash = `component`, range = `<state>#<slug>` |
 //! | members of a repair goal | `Defect`, key `by_goal`, hash = `goal_slug`, range = `slug` |
 //! | sightings of one papercut | `Sighting`, hash = `slug`, range = `<seen_at>#<reporter>#<4 hex>` |
+//! | census | `StateCount` by `state`, seven reads by key |
 //!
 //! `Defect` is one schema with four named alternate keys. It has no
 //! projection schema. The declaration states the kind and range type of each
 //! key (`record_keys`). The app sends the primary key and every alternate
 //! address in one write, so a state change moves the record's addresses in
-//! the same transaction as its field values. The installer places the
+//! the same transaction as its field values.
+//!
+//! `StateCount` holds one record per state: the number of papercuts in it.
+//! It holds no copy of a `Defect` field. Each write that creates a `Defect`
+//! or changes its state changes the two counts in the same request (see
+//! `counts.rs`). The installer places the
 //! schemas. The app does not declare them when it runs.
 
 use std::sync::OnceLock;
@@ -30,6 +36,7 @@ use serde_json::Value;
 pub const APP_ID: &str = "papercuts";
 pub const DEFECT: &str = "Defect";
 pub const SIGHTING: &str = "Sighting";
+pub const STATE_COUNT: &str = "StateCount";
 
 pub const BY_STATE: &str = "by_state";
 pub const BY_SYMPTOM: &str = "by_symptom";
