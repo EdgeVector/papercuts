@@ -1,6 +1,6 @@
 {
   "app_id": "papercuts",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "source": "https://github.com/EdgeVector/papercuts.git",
   "metadata": {
     "display_name": "Papercuts",
@@ -227,23 +227,28 @@
         "primary": {
           "kind": "hash"
         },
-        "alternates": {
-          "by_state": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_symptom": {
-            "kind": "hash"
-          },
-          "by_component": {
-            "kind": "hash_range",
-            "range_type": "String"
-          },
-          "by_goal": {
-            "kind": "hash_range",
-            "allow_absent": true,
-            "range_type": "String"
+        "alternates": {}
+      },
+      "field_keys": {
+        "state": {
+          "alternate_key": {
+            "order_by": [
+              "severity"
+            ]
           }
+        },
+        "symptom_hash": {
+          "alternate_key": true
+        },
+        "component": {
+          "alternate_key": {
+            "order_by": [
+              "state"
+            ]
+          }
+        },
+        "goal_slug": {
+          "alternate_key": true
         }
       },
       "field_versions": {

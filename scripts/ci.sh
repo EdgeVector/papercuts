@@ -14,6 +14,13 @@ jq -e --arg version "$want_version" '
   .app_id == "papercuts" and .version == $version
   and (.schemas | map(.name) == ["Defect", "Sighting", "StateCount"])
   and (.schemas | all(. as $s | ($s.fields | all(. as $f | $s.field_types[$f] != null and $s.field_descriptions[$f] != null))))
+  and (.schemas | all(.record_keys.alternates == {}))
+  and (.schemas[0].field_keys == {
+        "state": {"alternate_key": {"order_by": ["severity"]}},
+        "symptom_hash": {"alternate_key": true},
+        "component": {"alternate_key": {"order_by": ["state"]}},
+        "goal_slug": {"alternate_key": true}})
+  and (.schemas[1:] | all(has("field_keys") | not))
   and (.install.links == [{"source": "dist/papercut", "command": "papercut"}])
   and ([.install.prepare[], .install.probe[], .install.post_install[]] | all(.timeout_s >= 1 and .timeout_s <= 600))
   and (.install.probe | map(.argv) == [["./dist/papercut", "--version"]])
@@ -21,7 +28,7 @@ jq -e --arg version "$want_version" '
   and (.access.write == ["papercuts/Defect", "papercuts/Sighting", "papercuts/StateCount"])
   and (.access.extensions == [])
 ' lastdb-app.json >/dev/null || {
-  echo "lastdb-app.json: wrong app, version, schema list, access, probe, an untyped field, or a step timeout outside 1..600 seconds" >&2
+  echo "lastdb-app.json: wrong app, version, schema list, a named alternate key, the marked fields of Defect, access, probe, an untyped field, or a step timeout outside 1..600 seconds" >&2
   exit 1
 }
 

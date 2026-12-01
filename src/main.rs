@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use crate::counts::Counts;
 use crate::lastdb::Client;
 use crate::schemas::{
-    BY_COMPONENT, BY_GOAL, BY_STATE, BY_SYMPTOM, DEFECT, SEPARATOR, SIGHTING, STATE_COUNT,
+    DEFECT, SIGHTING, STATE_COUNT, VIA_COMPONENT, VIA_GOAL, VIA_STATE, VIA_SYMPTOM,
 };
 use crate::store::{Fields, Filter, Key, Read, Row, Rows, Store, WriteOutcome};
 
@@ -373,14 +373,9 @@ fn pause_before_retry(attempt: usize) {
 }
 
 fn defect_mutation(fields: &Fields, revision: Option<&str>) -> Result<Value> {
+    model::check_defect_keys(fields)?;
     let slug = fields.get("slug").map_or("", String::as_str);
-    Ok(store::mutation(
-        DEFECT,
-        &Key::hash(slug),
-        fields,
-        model::defect_alternates(fields)?,
-        revision,
-    ))
+    Ok(store::mutation(DEFECT, &Key::hash(slug), fields, revision))
 }
 
 struct NewSighting<'a> {
@@ -407,7 +402,7 @@ fn sighting_mutation(sighting: &NewSighting) -> Result<Value> {
     put("after_fix", if sighting.after_fix { "true" } else { "" });
     put("text", sighting.text);
     put("ref", sighting.reference);
-    Ok(store::mutation(SIGHTING, &key, &fields, json!({}), None))
+    Ok(store::mutation(SIGHTING, &key, &fields, None))
 }
 
 /// The outcome of one sighting on a known papercut.
@@ -465,8 +460,8 @@ struct SightInput<'a> {
 }
 
 /// Record one sighting on a known papercut and apply the state rule of the
-/// design (section 4.4). One write holds the Sighting, the Defect with its
-/// alternate addresses, and the counts when the state changes. `None` means
+/// design (section 4.4). One write holds the Sighting, the Defect, and the
+/// counts when the state changes. `None` means
 /// the write lost a race.
 fn sight(
     store: &Store,
@@ -572,8 +567,8 @@ fn similar(store: &Store, args: &FileArgs) -> Result<Vec<Candidate>> {
         .map(|state| {
             Read::by(
                 DEFECT,
-                BY_COMPONENT,
-                Filter::Prefix(args.component.clone(), format!("{state}{SEPARATOR}")),
+                VIA_COMPONENT,
+                Filter::FirstPart(args.component.clone(), (*state).to_string()),
             )
         })
         .collect();
@@ -619,7 +614,7 @@ fn file(store: &Store, args: FileArgs) -> Result<u8> {
         // Exact dedupe: one read by the symptom key, with the counts.
         let (mut found, counts) = read_with_counts(
             store,
-            vec![Read::by(DEFECT, BY_SYMPTOM, Filter::Hash(hash.clone()))],
+            vec![Read::by(DEFECT, VIA_SYMPTOM, Filter::Hash(hash.clone()))],
             2,
         )?;
         let known = found.remove(0).rows.into_iter().next();
@@ -1053,27 +1048,27 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
     };
     let reads: Vec<Read> = if let Some(goal) = &args.goal {
         model::check_slug("--goal", goal)?;
-        vec![Read::by(DEFECT, BY_GOAL, Filter::Hash(goal.clone()))]
+        vec![Read::by(DEFECT, VIA_GOAL, Filter::Hash(goal.clone()))]
     } else if let Some(component) = &args.component {
         model::check_component(component)?;
         let state = args.state.as_deref().unwrap_or("open");
         vec![Read::by(
             DEFECT,
-            BY_COMPONENT,
-            Filter::Prefix(component.clone(), format!("{state}{SEPARATOR}")),
+            VIA_COMPONENT,
+            Filter::FirstPart(component.clone(), state.to_string()),
         )]
     } else {
         let state = args.state.as_deref().unwrap_or("open");
         if severities.is_empty() {
-            vec![Read::by(DEFECT, BY_STATE, Filter::Hash(state.to_string()))]
+            vec![Read::by(DEFECT, VIA_STATE, Filter::Hash(state.to_string()))]
         } else {
             severities
                 .iter()
                 .map(|severity| {
                     Read::by(
                         DEFECT,
-                        BY_STATE,
-                        Filter::Prefix(state.to_string(), format!("{severity}{SEPARATOR}")),
+                        VIA_STATE,
+                        Filter::FirstPart(state.to_string(), severity.clone()),
                     )
                 })
                 .collect()
@@ -1180,7 +1175,7 @@ fn census(store: &Store, as_json: bool) -> Result<u8> {
 fn recount(store: &Store, as_json: bool) -> Result<u8> {
     let reads: Vec<Read> = model::STATES
         .iter()
-        .map(|state| Read::by(DEFECT, BY_STATE, Filter::Hash((*state).to_string())))
+        .map(|state| Read::by(DEFECT, VIA_STATE, Filter::Hash((*state).to_string())))
         .collect();
     for attempt in 0..WRITE_ATTEMPTS {
         pause_before_retry(attempt);
@@ -1237,13 +1232,13 @@ fn count(store: &Store, args: CountArgs) -> Result<u8> {
     let mut reads = Vec::new();
     for state in &states {
         if severities.is_empty() {
-            reads.push(Read::by(DEFECT, BY_STATE, Filter::Hash(state.clone())));
+            reads.push(Read::by(DEFECT, VIA_STATE, Filter::Hash(state.clone())));
         }
         for severity in &severities {
             reads.push(Read::by(
                 DEFECT,
-                BY_STATE,
-                Filter::Prefix(state.clone(), format!("{severity}{SEPARATOR}")),
+                VIA_STATE,
+                Filter::FirstPart(state.clone(), severity.clone()),
             ));
         }
     }

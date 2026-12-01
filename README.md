@@ -70,19 +70,23 @@ key, or a range under one hash.
 | Question | Read |
 |---|---|
 | One papercut | `Defect` by `slug` |
-| Exact dedupe | `Defect`, key `by_symptom`, hash = `symptom_hash` |
-| List, the p0 and p1 gate, recount | `Defect`, key `by_state`, hash = `state`, range = `<severity>#<slug>` |
-| One component, one state | `Defect`, key `by_component`, hash = `component`, range = `<state>#<slug>` |
-| Members of a repair goal | `Defect`, key `by_goal`, hash = `goal_slug`, range = `slug` (absent when empty) |
+| Exact dedupe | `Defect` through `symptom_hash`, hash = the symptom hash |
+| List, the p0 and p1 gate, recount | `Defect` through `state`, hash = the state, ordered by `severity`; one severity is the prefix `["p0"]` |
+| One component, one state | `Defect` through `component`, hash = the component, ordered by `state`; one state is the prefix `["open"]` |
+| Members of a repair goal | `Defect` through `goal_slug`, hash = the goal slug (no entry when the goal is empty) |
 | Sightings of one papercut | `Sighting`, hash = `slug`, range = `<seen_at>#<reporter>#<4 hex>` |
 | Census | `StateCount` by `state`, one record per state |
 
-`Defect` is one schema with four named alternate keys. There is no projection
-schema. The declaration (`record_keys` in `lastdb-app.json`) states the kind and
-range type of each key. The app composes each alternate address, for example
-`<severity>#<slug>`, and sends it with the record in one write. A state
-change therefore moves the record's addresses in the same transaction as its
-field values. `StateCount` is not a projection of `Defect`: it holds no copy of
+`Defect` is one schema with four fields marked as alternate keys. There is no
+projection schema and there are no key names. The declaration (`field_keys` in
+`lastdb-app.json`) marks `state` (ordered by `severity`), `symptom_hash`,
+`component` (ordered by `state`) and `goal_slug`. A read names the field in
+`via`. LastDB computes the entries of a record from its fields in the
+transaction of the write, so the app sends the primary key and the record, and
+no key value. A state change therefore moves the record's entries in the same
+transaction as its field values. Under one value the records come in the order
+of the `order_by` field, then of the slug. A prefix of a read is a whole field
+value, never the start of one. `StateCount` is not a projection of `Defect`: it holds no copy of
 a `Defect` field, only the number of papercuts in each state.
 
 - Each command sends its independent reads in one `POST /v1/read` request.
@@ -108,6 +112,10 @@ a `Defect` field, only the number of papercuts in each state.
   and whenever a count is in doubt.
 - `count` (the p0 and p1 gate) asks for keys only and counts them. The app API
   has no count route.
+- A change of the marks is a schema update. LastDB then fills the changed key
+  from the records in the background. A read through that key waits for the
+  fill, for at most 10 seconds on the node, and is then refused with
+  `alternate key filling`. The command sends that read again.
 - Every request carries `X-LastDB-Client: papercut`. A launched app also sends
   `X-LastDB-App` with its app id.
 - Limits: title 300 bytes, symptom 2 KiB, sighting text 8 KiB.
@@ -142,6 +150,17 @@ When none of the socket names are set, the client uses `$LASTDB_HOME/data/folddb
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
   `lastdb app install papercuts` installs it and places the schemas. On the
   primary, the install needs Tom's approval.
+- Version 0.4.0 moved `Defect` from four named keys, whose values the app
+  sent, to four marked fields. Its declaration removes the named keys and
+  marks the fields in one update. On a database that holds `Defect` records
+  the install changes no record: LastDB deletes the old entries and fills the
+  four keys from the records. On a new database the install places the schema
+  with its marks and there is nothing to fill.
+- The node must be a LastDB build that has marked fields and a key change on a
+  schema with records (EdgeVector/lastdb #2057, #2058 and #2059: `main` at
+  `0a8aec396` or later). The manifest has no field for a minimum LastDB build.
+  This version does not work on an older build, so install it only on such a
+  build.
 - The install probe runs `papercut --version` only. A restricted probe has the
   app socket and no app id, so it cannot call the app API. `papercut ping`
   is for a developer on the owner socket, or for the app after the launcher

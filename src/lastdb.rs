@@ -57,6 +57,11 @@ pub fn resolve_socket_path() -> PathBuf {
         .join(SOCKET_FILE_NAME)
 }
 
+/// A read through a marked field that LastDB is still filling waits up to 10
+/// seconds on the node and is then refused with this text. The read is sent
+/// again.
+pub const KEY_FILLING: &str = "alternate key filling";
+
 /// The node refused the request before it changed anything. A replay is safe.
 fn refused_before_commit(status: u16, body: &str) -> bool {
     if status == 503 {
@@ -76,7 +81,9 @@ fn read_is_transient(status: u16, body: &str) -> bool {
         return true;
     }
     let body = body.to_ascii_lowercase();
-    body.contains("service_timeout") || body.contains("handler deadline exceeded")
+    body.contains("service_timeout")
+        || body.contains("handler deadline exceeded")
+        || body.contains(KEY_FILLING)
 }
 
 fn backoff(attempt: u32) -> Duration {
