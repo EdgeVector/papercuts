@@ -1,15 +1,14 @@
 //! The papercut model: states, the rules of each field, the exact symptom
-//! hash, the alternate addresses of a `Defect`, and the similarity check.
+//! hash, the check of the key fields of a `Defect`, and the similarity check.
 
 use std::collections::BTreeSet;
 use std::io::Read as _;
 
 use anyhow::{bail, ensure, Context, Result};
 use chrono::{SecondsFormat, Utc};
-use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::schemas::{BY_COMPONENT, BY_GOAL, BY_STATE, BY_SYMPTOM, SEPARATOR};
+use crate::schemas::SEPARATOR;
 use crate::store::{Fields, Key};
 
 pub const STATES: [&str; 7] = [
@@ -50,7 +49,8 @@ pub fn one_of(label: &str, value: &str, allowed: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// A slug is part of compound ranges, so its alphabet excludes the separator.
+/// A slug is a key: the primary key of a `Defect`, the hash of its sightings
+/// and of the members of a goal. Keep it a short identifier.
 pub fn check_slug(label: &str, slug: &str) -> Result<()> {
     ensure!(
         (3..=MAX_SLUG_BYTES).contains(&slug.len())
@@ -64,7 +64,7 @@ pub fn check_slug(label: &str, slug: &str) -> Result<()> {
     Ok(())
 }
 
-/// A component is the hash of `by_component`. Keep it a short identifier.
+/// A component is the hash of the `component` key. Keep it a short identifier.
 pub fn check_component(component: &str) -> Result<()> {
     ensure!(
         (1..=80).contains(&component.len())
@@ -187,34 +187,24 @@ pub fn sighting_key(slug: &str, seen_at: &str, reporter: &str) -> Result<Key> {
     ))
 }
 
-/// Every alternate address of one `Defect`. The app sends them with the
-/// record in one write, so a change of state, severity, component or goal
-/// moves the addresses in the same transaction.
-pub fn defect_alternates(defect: &Fields) -> Result<Value> {
+/// The fields LastDB computes the alternate keys of a `Defect` from. A write
+/// with a bad value is refused here: a record under an unknown state or
+/// severity would be one no list reads.
+pub fn check_defect_keys(defect: &Fields) -> Result<()> {
     let get = |field: &str| defect.get(field).map_or("", String::as_str);
-    let (slug, state, severity, component) =
-        (get("slug"), get("state"), get("severity"), get("component"));
-    check_slug("slug", slug)?;
-    one_of("state", state, &STATES)?;
-    one_of("severity", severity, &SEVERITIES)?;
-    check_component(component)?;
-    let symptom = get("symptom_hash");
-    if symptom.len() != 64 {
+    check_slug("slug", get("slug"))?;
+    one_of("state", get("state"), &STATES)?;
+    one_of("severity", get("severity"), &SEVERITIES)?;
+    check_component(get("component"))?;
+    if get("symptom_hash").len() != 64 {
         bail!("the papercut has no symptom hash");
     }
+    // An empty goal is allowed: the record then has no entry under that key.
     let goal = get("goal_slug");
-    let by_goal = if goal.is_empty() {
-        Value::Null
-    } else {
+    if !goal.is_empty() {
         check_slug("goal", goal)?;
-        Key::hash_range(goal, slug).wire()
-    };
-    Ok(json!({
-        BY_STATE: Key::hash_range(state, format!("{severity}{SEPARATOR}{slug}")).wire(),
-        BY_SYMPTOM: Key::hash(symptom).wire(),
-        BY_COMPONENT: Key::hash_range(component, format!("{state}{SEPARATOR}{slug}")).wire(),
-        BY_GOAL: by_goal,
-    }))
+    }
+    Ok(())
 }
 
 /// What a sighting does to a papercut in each state (design section 4.4).

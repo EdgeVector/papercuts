@@ -10,18 +10,22 @@
 //! | Question | Read |
 //! |---|---|
 //! | one papercut | `Defect` by `slug` |
-//! | exact dedupe on file | `Defect`, key `by_symptom`, hash = `symptom_hash` |
-//! | list, the p0 and p1 gate, recount | `Defect`, key `by_state`, hash = `state`, range = `<severity>#<slug>` |
-//! | one component, one state | `Defect`, key `by_component`, hash = `component`, range = `<state>#<slug>` |
-//! | members of a repair goal | `Defect`, key `by_goal`, hash = `goal_slug`, range = `slug` |
+//! | exact dedupe on file | `Defect` through `symptom_hash`, hash = the symptom hash |
+//! | list, the p0 and p1 gate, recount | `Defect` through `state`, hash = the state, ordered by `severity` |
+//! | one component, one state | `Defect` through `component`, hash = the component, ordered by `state` |
+//! | members of a repair goal | `Defect` through `goal_slug`, hash = the goal slug |
 //! | sightings of one papercut | `Sighting`, hash = `slug`, range = `<seen_at>#<reporter>#<4 hex>` |
 //! | census | `StateCount` by `state`, seven reads by key |
 //!
-//! `Defect` is one schema with four named alternate keys. It has no
-//! projection schema. The declaration states the kind and range type of each
-//! key (`record_keys`). The app sends the primary key and every alternate
-//! address in one write, so a state change moves the record's addresses in
-//! the same transaction as its field values.
+//! `Defect` is one schema with four fields marked as alternate keys
+//! (`field_keys` in the declaration): `state`, `symptom_hash`, `component`
+//! and `goal_slug`. It has no projection schema and no key names: a read
+//! names the field in `via`. LastDB computes each record's entries from the
+//! record in the transaction of the write, so the app sends the primary key
+//! and the fields, and no key value. Under one value the records come in
+//! the order of the `order_by` fields, each by its type, then by `slug`
+//! (the primary key). A record with an empty `goal_slug` has no entry under
+//! that key.
 //!
 //! `StateCount` holds one record per state: the number of papercuts in it.
 //! It holds no copy of a `Defect` field. Each write that creates a `Defect`
@@ -38,13 +42,15 @@ pub const DEFECT: &str = "Defect";
 pub const SIGHTING: &str = "Sighting";
 pub const STATE_COUNT: &str = "StateCount";
 
-pub const BY_STATE: &str = "by_state";
-pub const BY_SYMPTOM: &str = "by_symptom";
-pub const BY_COMPONENT: &str = "by_component";
-pub const BY_GOAL: &str = "by_goal";
+/// The fields of `Defect` that the declaration marks as alternate keys. A
+/// read through one of them names the field in `via`.
+pub const VIA_STATE: &str = "state";
+pub const VIA_SYMPTOM: &str = "symptom_hash";
+pub const VIA_COMPONENT: &str = "component";
+pub const VIA_GOAL: &str = "goal_slug";
 
-/// The separator inside a compound range. A slug, severity, state and
-/// reporter never contain it.
+/// The separator inside the range of a `Sighting`. A time and a reporter
+/// never contain it.
 pub const SEPARATOR: char = '#';
 
 fn manifest() -> &'static Value {

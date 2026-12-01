@@ -67,15 +67,17 @@ pub enum Filter {
     Key(Key),
     /// Every record under one hash.
     Hash(String),
-    /// The records under one hash whose range starts with a prefix.
-    Prefix(String, String),
+    /// The records under one hash of a marked field whose first `order_by`
+    /// field holds exactly this value: a whole part, never a part of one.
+    FirstPart(String, String),
 }
 
-/// One keyed read: a schema, an optional named alternate key, and a filter.
+/// One keyed read: a schema, an optional field marked as an alternate key,
+/// and a filter.
 #[derive(Debug, Clone)]
 pub struct Read {
     pub schema: &'static str,
-    pub key_name: Option<&'static str>,
+    pub via: Option<&'static str>,
     pub filter: Filter,
 }
 
@@ -84,7 +86,7 @@ impl Read {
     pub fn key(schema: &'static str, hash: impl Into<String>) -> Self {
         Self {
             schema,
-            key_name: None,
+            via: None,
             filter: Filter::Key(Key::hash(hash)),
         }
     }
@@ -93,25 +95,28 @@ impl Read {
     pub fn under(schema: &'static str, hash: impl Into<String>) -> Self {
         Self {
             schema,
-            key_name: None,
+            via: None,
             filter: Filter::Hash(hash.into()),
         }
     }
 
-    pub fn by(schema: &'static str, key_name: &'static str, filter: Filter) -> Self {
+    /// A read through a field the schema marks as an alternate key.
+    pub fn by(schema: &'static str, via: &'static str, filter: Filter) -> Self {
         Self {
             schema,
-            key_name: Some(key_name),
+            via: Some(via),
             filter,
         }
     }
 
     /// The wire form of one read. A point read carries only the schema and
     /// the key: one record, no page. A range read carries the page limit and
-    /// the cursor, and `via` when it uses a named alternate key.
+    /// the cursor, and `via` when it reads through a marked field. A prefix
+    /// is a list of whole typed values, one for each `order_by` field from
+    /// the left.
     fn wire(&self, limit: usize, cursor: Option<&str>, keys_only: bool) -> Value {
         if let Filter::Key(key) = &self.filter {
-            debug_assert!(self.key_name.is_none() && cursor.is_none() && !keys_only);
+            debug_assert!(self.via.is_none() && cursor.is_none() && !keys_only);
             let mut wire_key = json!({"hash": key.hash});
             if let Some(range) = &key.range {
                 wire_key["range"] = json!(range);
@@ -125,13 +130,13 @@ impl Read {
             "schema": schemas::runtime_name(self.schema),
             "limit": limit,
         });
-        if let Some(name) = self.key_name {
-            query["via"] = json!(name);
+        if let Some(field) = self.via {
+            query["via"] = json!(field);
         }
         query["range"] = match &self.filter {
             Filter::Key(_) => unreachable!("a point read returned above"),
             Filter::Hash(hash) => json!({"hash": hash}),
-            Filter::Prefix(hash, prefix) => json!({"hash": hash, "prefix": prefix}),
+            Filter::FirstPart(hash, value) => json!({"hash": hash, "prefix": [value]}),
         };
         if let Some(cursor) = cursor {
             query["cursor"] = json!(cursor);
@@ -392,6 +397,7 @@ fn result_is_busy(item: &Value) -> bool {
         || message.contains("too many concurrent reads")
         || message.contains("node is busy")
         || message.contains("handler deadline exceeded")
+        || message.contains(crate::lastdb::KEY_FILLING)
 }
 
 fn item_error(item: &Value) -> Option<String> {
@@ -461,14 +467,10 @@ fn parse_rows(response: &Value) -> Result<Vec<Row>> {
 }
 
 /// One mutation of an app API write. `revision` is `None` for a create (no
-/// record holds the key) and the read revision for a replace.
-pub fn mutation(
-    schema: &str,
-    key: &Key,
-    record: &Fields,
-    alternates: Value,
-    revision: Option<&str>,
-) -> Value {
+/// record holds the key) and the read revision for a replace. It carries the
+/// primary key and the complete record. LastDB computes the entries of the
+/// marked fields from the record, so a mutation holds no alternate address.
+pub fn mutation(schema: &str, key: &Key, record: &Fields, revision: Option<&str>) -> Value {
     let complete: serde_json::Map<String, Value> = schemas::fields(schema)
         .into_iter()
         .map(|field| {
@@ -489,9 +491,6 @@ pub fn mutation(
         None => {
             body["op"] = json!("create");
         }
-    }
-    if alternates.as_object().is_some_and(|map| !map.is_empty()) {
-        body["alternates"] = alternates;
     }
     body
 }

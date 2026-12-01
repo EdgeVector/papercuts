@@ -4,10 +4,13 @@
   format, lint, and build checks. Use the real command for product proof.
 - LastDB has no scan. Read by a key. Put independent reads in one batch and
   the mutations of one change in one batch. Do not send one call per record.
-- `Defect` is one schema with named alternate keys. Do not add a projection
-  schema or a second copy of a field.
-- Do not add an importer, migration code, or a dual reader. A key change means
-  a new schema name and a fresh start for that schema.
+- `Defect` is one schema with fields marked as alternate keys (`field_keys`).
+  LastDB computes the entries from the record. Do not send `alternates` in a
+  write, do not add a named key, and do not add a projection schema or a
+  second copy of a field.
+- Do not add an importer, migration code, or a dual reader. A key change is a
+  change of the marks in `lastdb-app.json`: LastDB fills the key from the
+  records.
 - `lastdb-app.json` owns the schema declarations. Change a schema there.
 - Never copy the primary database. A trial node uses synthetic data and
   `EXEMEM_ENV=dev`.

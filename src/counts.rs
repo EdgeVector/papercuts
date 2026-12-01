@@ -13,7 +13,7 @@
 //! `Defect` keys of each state and writes the exact numbers.
 
 use anyhow::{bail, ensure, Result};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::model::STATES;
 use crate::schemas::STATE_COUNT;
@@ -149,7 +149,6 @@ impl Counts {
             STATE_COUNT,
             &Key::hash(state),
             &record(state, count),
-            json!({}),
             Some(held.revision.as_str()),
         ))
     }
@@ -174,7 +173,6 @@ impl Counts {
                     STATE_COUNT,
                     &Key::hash(*state),
                     &record(state, *total),
-                    json!({}),
                     held.as_ref().map(|held| held.revision.as_str()),
                 )
             })
