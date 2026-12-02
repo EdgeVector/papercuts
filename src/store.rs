@@ -6,21 +6,25 @@
 //! HTTP 409. The caller reads again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 
-use crate::lastdb::{truncate, Client};
+use lastdb_app_client::{self as sdk, Answer, Client, Error as ClientError};
+
+use crate::lastdb::{
+    answer_is_busy, backoff, is_busy, truncate, BUSY_ATTEMPTS, KEY_FILLING_ATTEMPTS,
+};
 use crate::schemas;
 
 /// The node accepts at most this many reads in one request.
-const MAX_BATCH_QUERIES: usize = 64;
+const MAX_BATCH_QUERIES: usize = sdk::READS_PER_REQUEST;
 const MAX_PAGES: usize = 500;
 /// Keys or records asked for in one page of a range.
 const PAGE_LIMIT: usize = 200;
-/// A busy node is retried this many times, the first attempt included.
-const BUSY_ATTEMPTS: u32 = 4;
+
+/// One mutation of a write list.
+pub type Mutation = sdk::Write;
 
 pub type Fields = BTreeMap<String, String>;
 
@@ -45,17 +49,17 @@ impl Key {
         }
     }
 
-    pub fn wire(&self) -> Value {
-        json!({"hash": self.hash, "range": self.range})
+    fn to_sdk(&self) -> sdk::Key {
+        sdk::Key {
+            hash: Some(self.hash.clone()),
+            range: self.range.clone(),
+        }
     }
 
-    fn from_wire(value: &Value) -> Option<Self> {
+    fn from_sdk(key: &sdk::Key) -> Option<Self> {
         Some(Self {
-            hash: value.get("hash")?.as_str()?.to_string(),
-            range: value
-                .get("range")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            hash: key.hash.clone()?,
+            range: key.range.clone(),
         })
     }
 }
@@ -109,42 +113,33 @@ impl Read {
         }
     }
 
-    /// The wire form of one read. A point read carries only the schema and
+    /// The client form of one read. A point read carries only the schema and
     /// the key: one record, no page. A range read carries the page limit and
     /// the cursor, and `via` when it reads through a marked field. A prefix
     /// is a list of whole typed values, one for each `order_by` field from
     /// the left.
-    fn wire(&self, limit: usize, cursor: Option<&str>, keys_only: bool) -> Value {
-        if let Filter::Key(key) = &self.filter {
-            debug_assert!(self.via.is_none() && cursor.is_none() && !keys_only);
-            let mut wire_key = json!({"hash": key.hash});
-            if let Some(range) = &key.range {
-                wire_key["range"] = json!(range);
+    fn to_sdk(&self, limit: usize, cursor: Option<&str>, keys_only: bool) -> sdk::Read {
+        let schema = schemas::runtime_name(self.schema);
+        let range = match &self.filter {
+            Filter::Key(key) => {
+                debug_assert!(self.via.is_none() && cursor.is_none() && !keys_only);
+                return sdk::Read::key(&schema, key.to_sdk());
             }
-            return json!({
-                "schema": schemas::runtime_name(self.schema),
-                "key": wire_key,
-            });
-        }
-        let mut query = json!({
-            "schema": schemas::runtime_name(self.schema),
-            "limit": limit,
-        });
-        if let Some(field) = self.via {
-            query["via"] = json!(field);
-        }
-        query["range"] = match &self.filter {
-            Filter::Key(_) => unreachable!("a point read returned above"),
             Filter::Hash(hash) => json!({"hash": hash}),
             Filter::FirstPart(hash, value) => json!({"hash": hash, "prefix": [value]}),
         };
+        let mut read =
+            sdk::Read::range(&schema, range).limit(u32::try_from(limit).unwrap_or(u32::MAX));
+        if let Some(field) = self.via {
+            read = read.via(field);
+        }
         if let Some(cursor) = cursor {
-            query["cursor"] = json!(cursor);
+            read = read.cursor(cursor);
         }
         if keys_only {
-            query["keys_only"] = json!(true);
+            read = read.keys_only();
         }
-        query
+        read
     }
 }
 
@@ -191,41 +186,43 @@ impl Store {
         &self.client
     }
 
-    fn batch(&self, queries: &[Value]) -> Result<Vec<Value>> {
+    /// One request of at most 64 reads, one answer for each, in order. A busy
+    /// node is asked again. A read through a key that LastDB is still filling
+    /// is sent again by its code. Any other failed read is an error.
+    fn batch(&self, reads: &[sdk::Read]) -> Result<Vec<Answer>> {
         ensure!(
-            queries.len() <= MAX_BATCH_QUERIES,
+            reads.len() <= MAX_BATCH_QUERIES,
             "a read holds at most {MAX_BATCH_QUERIES} queries"
         );
-        let mut attempt = 0u32;
-        loop {
-            attempt += 1;
-            let response =
-                self.client
-                    .read("POST", "/v1/read", Some(&json!({"reads": queries})))?;
-            let results = response
-                .get("results")
-                .and_then(Value::as_array)
-                .ok_or_else(|| anyhow!("the read has no results"))?;
-            ensure!(
-                results.len() == queries.len(),
-                "the read returned {} results for {} queries",
-                results.len(),
-                queries.len()
-            );
-            if results.iter().any(result_is_busy) && attempt < BUSY_ATTEMPTS {
-                std::thread::sleep(backoff(attempt));
-                continue;
+        let answers = sdk::retry_key_filling(KEY_FILLING_ATTEMPTS, || {
+            let mut attempt = 0u32;
+            loop {
+                attempt += 1;
+                let result = self.client.read(reads);
+                let busy = match &result {
+                    Ok(answers) => answers.iter().any(answer_is_busy),
+                    Err(error) => is_busy(error),
+                };
+                if busy && attempt < BUSY_ATTEMPTS {
+                    std::thread::sleep(backoff(attempt));
+                    continue;
+                }
+                let answers = result?;
+                if let Some(Answer::Error(api)) = answers
+                    .iter()
+                    .find(|answer| matches!(answer, Answer::Error(api) if api.is_key_filling()))
+                {
+                    return Err(ClientError::from(api.clone()));
+                }
+                return Ok(answers);
             }
-            return results
-                .iter()
-                .map(|item| {
-                    if let Some(message) = item_error(item) {
-                        bail!("a keyed read failed: {message}");
-                    }
-                    Ok(item.clone())
-                })
-                .collect();
+        })?;
+        for answer in &answers {
+            if let Answer::Error(api) = answer {
+                bail!("a keyed read failed: {}: {}", api.code, api.message);
+            }
         }
+        Ok(answers)
     }
 
     /// Run independent keyed reads in shared requests. Each read follows its
@@ -243,20 +240,21 @@ impl Store {
             if pending.is_empty() {
                 return Ok(out);
             }
-            let queries: Vec<Value> = pending
+            let queries: Vec<sdk::Read> = pending
                 .iter()
                 .map(|(index, cursor)| {
                     let room = cap.saturating_sub(out[*index].rows.len()).max(1);
-                    reads[*index].wire(room.min(PAGE_LIMIT), cursor.as_deref(), false)
+                    reads[*index].to_sdk(room.min(PAGE_LIMIT), cursor.as_deref(), false)
                 })
                 .collect();
             let results = self.batch(&queries)?;
             let mut next = Vec::new();
             for ((index, _), response) in pending.iter().zip(&results) {
                 let target = &mut out[*index];
-                let mut parsed = parse_rows(response)?;
+                let page = response.clone().into_records()?;
+                let more = next_cursor(page.next_cursor);
+                let mut parsed = parse_rows(&page.records)?;
                 let room = cap.saturating_sub(target.rows.len());
-                let more = next_cursor(response)?;
                 if parsed.len() > room {
                     parsed.truncate(room);
                     target.rows.extend(parsed);
@@ -300,19 +298,19 @@ impl Store {
             if pending.is_empty() {
                 return Ok(totals);
             }
-            let queries: Vec<Value> = pending
+            let queries: Vec<sdk::Read> = pending
                 .iter()
-                .map(|(index, cursor)| reads[*index].wire(PAGE_LIMIT, cursor.as_deref(), true))
+                .map(|(index, cursor)| reads[*index].to_sdk(PAGE_LIMIT, cursor.as_deref(), true))
                 .collect();
             let results = self.batch(&queries)?;
             let mut next = Vec::new();
             for ((index, _), response) in pending.iter().zip(&results) {
-                let keys = response
-                    .get("keys")
-                    .and_then(Value::as_array)
+                let page = response
+                    .clone()
+                    .into_keys()
                     .context("a keyed count has no key array")?;
-                totals[*index] = totals[*index].saturating_add(keys.len() as u64);
-                if let Some(cursor) = next_cursor(response)? {
+                totals[*index] = totals[*index].saturating_add(page.keys.len() as u64);
+                if let Some(cursor) = next_cursor(page.next_cursor) {
                     ensure!(
                         seen.insert((*index, cursor.clone())),
                         "a keyed read repeated a cursor"
@@ -326,127 +324,68 @@ impl Store {
     }
 
     /// One app API write. The node commits every mutation in the list as a
-    /// unit and replies after the write is on disk.
-    pub fn write(&self, mutations: Vec<Value>) -> Result<WriteOutcome> {
+    /// unit and replies after the write is on disk. A busy node refused the
+    /// list before it changed anything, so only that refusal is sent again.
+    /// A timeout or a broken connection leaves the outcome unknown, so the
+    /// caller gets the error and decides.
+    pub fn write(&self, mutations: Vec<Mutation>) -> Result<WriteOutcome> {
         let count = mutations.len();
         ensure!(count > 0, "a write holds at least one mutation");
-        let (status, response) = self
-            .client
-            .write("/v1/write", &json!({"mutations": mutations}))
-            .context("LastDB did not confirm the write; read the record before a retry")?;
-        if status == 409 {
-            return Ok(WriteOutcome::Conflict(conflict_detail(&response)));
+        let mut attempt = 0u32;
+        let result = loop {
+            attempt += 1;
+            match self.client.write(&mutations, None) {
+                Err(error) if is_busy(&error) && attempt < BUSY_ATTEMPTS => {
+                    std::thread::sleep(backoff(attempt));
+                }
+                other => break other,
+            }
+        };
+        match result {
+            Err(ClientError::Conflict(api)) => Ok(WriteOutcome::Conflict(conflict_detail(&api))),
+            Err(error) => Err(error)
+                .context("LastDB did not confirm the write; read the record before a retry"),
+            Ok(sdk::Written::Applied { revisions }) => {
+                ensure!(
+                    revisions.len() == count && revisions.iter().all(|id| !id.is_empty()),
+                    "LastDB did not confirm the write: {} revisions for {count} mutations",
+                    revisions.len()
+                );
+                Ok(WriteOutcome::Done)
+            }
+            Ok(sdk::Written::Pending { .. }) => {
+                bail!("LastDB did not confirm the write: the node kept it as a proposal")
+            }
         }
-        ensure!(
-            status == 200,
-            "write -> HTTP {status}: {}",
-            truncate(&response.to_string(), 400)
-        );
-        let revisions = response.get("revisions").and_then(Value::as_array);
-        ensure!(
-            response.get("written").and_then(Value::as_u64) == Some(count as u64)
-                && revisions.is_some_and(|ids| {
-                    ids.len() == count
-                        && ids
-                            .iter()
-                            .all(|id| id.as_str().is_some_and(|text| !text.is_empty()))
-                }),
-            "LastDB did not confirm the write: {}",
-            truncate(&response.to_string(), 300)
-        );
-        Ok(WriteOutcome::Done)
     }
 }
 
 /// A 409 names the first mutation whose condition failed. `index` is its
 /// position in the list. `reason` is `exists`, `absent` or `revision`.
-fn conflict_detail(response: &Value) -> String {
-    let Some(error) = response.get("error") else {
-        return truncate(&response.to_string(), 300);
-    };
-    let index = error.get("index").and_then(Value::as_u64);
-    let reason = error.get("reason").and_then(Value::as_str);
-    let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-    let detail = match (index, reason) {
-        (Some(index), Some(reason)) if !message.is_empty() => {
-            format!("index {index}, reason {reason}: {message}")
+fn conflict_detail(error: &sdk::ApiError) -> String {
+    let detail = match (error.index, &error.reason) {
+        (Some(index), Some(reason)) if !error.message.is_empty() => {
+            format!("index {index}, reason {reason}: {}", error.message)
         }
         (Some(index), Some(reason)) => format!("index {index}, reason {reason}"),
-        _ => response.to_string(),
+        _ => error.to_string(),
     };
     truncate(&detail, 300)
 }
 
-fn backoff(attempt: u32) -> Duration {
-    Duration::from_millis(50 * 2u64.pow(attempt.saturating_sub(1).min(4)))
+fn next_cursor(cursor: Option<String>) -> Option<String> {
+    cursor.filter(|text| !text.is_empty())
 }
 
-fn result_is_busy(item: &Value) -> bool {
-    let Some(error) = item.get("error") else {
-        return false;
-    };
-    if error.get("code").and_then(Value::as_str) == Some("busy") {
-        return true;
-    }
-    let message = error
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    message.contains("service_timeout")
-        || message.contains("too many concurrent reads")
-        || message.contains("node is busy")
-        || message.contains("handler deadline exceeded")
-        || message.contains(crate::lastdb::KEY_FILLING)
-}
-
-fn item_error(item: &Value) -> Option<String> {
-    let error = item.get("error")?;
-    if error.is_null() {
-        return None;
-    }
-    Some(format!(
-        "{}: {}",
-        error.get("code").and_then(Value::as_str).unwrap_or("error"),
-        error
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("a keyed read failed")
-    ))
-}
-
-fn next_cursor(response: &Value) -> Result<Option<String>> {
-    match response.get("next_cursor") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) if text.is_empty() => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text.clone())),
-        Some(other) => bail!(
-            "a keyed read has a bad cursor: {}",
-            truncate(&other.to_string(), 80)
-        ),
-    }
-}
-
-fn parse_rows(response: &Value) -> Result<Vec<Row>> {
-    response
-        .get("records")
-        .and_then(Value::as_array)
-        .context("a keyed read has no record array")?
+fn parse_rows(records: &[sdk::Record]) -> Result<Vec<Row>> {
+    records
         .iter()
         .map(|value| {
-            let key = value
-                .get("key")
-                .and_then(Key::from_wire)
-                .context("a record has no primary key")?;
-            let revision = value
-                .get("revision")
-                .and_then(Value::as_str)
-                .filter(|text| !text.is_empty())
-                .context("a record has no revision")?
-                .to_string();
+            let key = Key::from_sdk(&value.key).context("a record has no primary key")?;
+            ensure!(!value.revision.is_empty(), "a record has no revision");
             let fields = value
-                .get("record")
-                .and_then(Value::as_object)
+                .record
+                .as_object()
                 .context("a record has no fields")?
                 .iter()
                 .filter(|(_, value)| !value.is_null())
@@ -460,7 +399,7 @@ fn parse_rows(response: &Value) -> Result<Vec<Row>> {
             Ok(Row {
                 key,
                 fields,
-                revision,
+                revision: value.revision.clone(),
             })
         })
         .collect()
@@ -470,7 +409,7 @@ fn parse_rows(response: &Value) -> Result<Vec<Row>> {
 /// record holds the key) and the read revision for a replace. It carries the
 /// primary key and the complete record. LastDB computes the entries of the
 /// marked fields from the record, so a mutation holds no alternate address.
-pub fn mutation(schema: &str, key: &Key, record: &Fields, revision: Option<&str>) -> Value {
+pub fn mutation(schema: &str, key: &Key, record: &Fields, revision: Option<&str>) -> Mutation {
     let complete: serde_json::Map<String, Value> = schemas::fields(schema)
         .into_iter()
         .map(|field| {
@@ -478,19 +417,10 @@ pub fn mutation(schema: &str, key: &Key, record: &Fields, revision: Option<&str>
             (field.to_string(), Value::String(value))
         })
         .collect();
-    let mut body = json!({
-        "schema": schemas::runtime_name(schema),
-        "key": key.wire(),
-        "record": Value::Object(complete),
-    });
+    let schema = schemas::runtime_name(schema);
+    let record = Value::Object(complete);
     match revision {
-        Some(revision) => {
-            body["op"] = json!("replace");
-            body["revision"] = json!(revision);
-        }
-        None => {
-            body["op"] = json!("create");
-        }
+        Some(revision) => Mutation::replace(&schema, key.to_sdk(), record, revision),
+        None => Mutation::create(&schema, key.to_sdk(), record),
     }
-    body
 }

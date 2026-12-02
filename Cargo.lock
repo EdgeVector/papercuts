@@ -290,6 +290,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lastdb_app_client"
+version = "0.24.0"
+source = "git+https://github.com/EdgeVector/lastdb?rev=cb0e315d20fd1238a2bcba8442f7d9a1db195405#cb0e315d20fd1238a2bcba8442f7d9a1db195405"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -324,11 +333,12 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "papercuts"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "lastdb_app_client",
  "serde_json",
  "sha2",
 ]
@@ -370,6 +380,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]
