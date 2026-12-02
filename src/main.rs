@@ -20,11 +20,10 @@ use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
 
 use crate::counts::Counts;
-use crate::lastdb::Client;
 use crate::schemas::{
     DEFECT, SIGHTING, STATE_COUNT, VIA_COMPONENT, VIA_GOAL, VIA_STATE, VIA_SYMPTOM,
 };
-use crate::store::{Fields, Filter, Key, Read, Row, Rows, Store, WriteOutcome};
+use crate::store::{Fields, Filter, Key, Mutation, Read, Row, Rows, Store, WriteOutcome};
 
 /// A write that loses a race reads again this many times. Every new papercut
 /// and every state change also changes the count records, so concurrent
@@ -271,7 +270,7 @@ fn run(command: Command) -> Result<u8> {
         println!("{}", serde_json::to_string_pretty(&schemas::all())?);
         return Ok(0);
     }
-    let store = Store::new(Client::from_env());
+    let store = Store::new(lastdb::connect()?);
     match command {
         Command::File(args) => file(&store, args),
         Command::See(args) => see(&store, args),
@@ -294,7 +293,7 @@ fn run(command: Command) -> Result<u8> {
                 ],
                 1,
             )?;
-            println!("ok {}", store.client().socket_path().display());
+            println!("ok {}", store.client().socket().display());
             Ok(0)
         }
         Command::Schemas => Ok(0),
@@ -372,7 +371,7 @@ fn pause_before_retry(attempt: usize) {
     std::thread::sleep(Duration::from_millis(base + spread));
 }
 
-fn defect_mutation(fields: &Fields, revision: Option<&str>) -> Result<Value> {
+fn defect_mutation(fields: &Fields, revision: Option<&str>) -> Result<Mutation> {
     model::check_defect_keys(fields)?;
     let slug = fields.get("slug").map_or("", String::as_str);
     Ok(store::mutation(DEFECT, &Key::hash(slug), fields, revision))
@@ -388,7 +387,7 @@ struct NewSighting<'a> {
     reference: &'a str,
 }
 
-fn sighting_mutation(sighting: &NewSighting) -> Result<Value> {
+fn sighting_mutation(sighting: &NewSighting) -> Result<Mutation> {
     let key = model::sighting_key(sighting.slug, sighting.seen_at, sighting.reporter)?;
     let mut fields = Fields::new();
     let mut put = |field: &str, value: &str| {

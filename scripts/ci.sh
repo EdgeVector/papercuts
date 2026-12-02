@@ -7,11 +7,15 @@ cd "$(dirname "$0")/.."
 echo "== shell syntax =="
 bash -n scripts/ci.sh
 bash -n scripts/registry-prepare.sh
+bash -n scripts/app-check.sh
+bash -n scripts/release-asset.sh
+bash -n scripts/run-manifest-steps.sh
 
 echo "== manifest =="
 want_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
 jq -e --arg version "$want_version" '
   .app_id == "papercuts" and .version == $version
+  and .dependencies == []
   and (.schemas | map(.name) == ["Defect", "Sighting", "StateCount"])
   and (.schemas | all(. as $s | ($s.fields | all(. as $f | $s.field_types[$f] != null and $s.field_descriptions[$f] != null))))
   and (.schemas | all(.record_keys.alternates == {}))
@@ -28,7 +32,7 @@ jq -e --arg version "$want_version" '
   and (.access.write == ["papercuts/Defect", "papercuts/Sighting", "papercuts/StateCount"])
   and (.access.extensions == [])
 ' lastdb-app.json >/dev/null || {
-  echo "lastdb-app.json: wrong app, version, schema list, a named alternate key, the marked fields of Defect, access, probe, an untyped field, or a step timeout outside 1..600 seconds" >&2
+  echo "lastdb-app.json: wrong app, version, schema list, a named alternate key, dependencies that are not an empty list, the marked fields of Defect, access, probe, an untyped field, or a step timeout outside 1..600 seconds" >&2
   exit 1
 }
 

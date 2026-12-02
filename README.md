@@ -114,8 +114,8 @@ a `Defect` field, only the number of papercuts in each state.
   has no count route.
 - A change of the marks is a schema update. LastDB then fills the changed key
   from the records in the background. A read through that key waits for the
-  fill, for at most 10 seconds on the node, and is then refused with
-  `alternate key filling`. The command sends that read again.
+  fill, for at most 10 seconds on the node, and is then refused with the
+  code `key_filling`. The command sends that read again, 30 runs in all.
 - Every request carries `X-LastDB-Client: papercut`. A launched app also sends
   `X-LastDB-App` with its app id.
 - Limits: title 300 bytes, symptom 2 KiB, sighting text 8 KiB.
@@ -128,20 +128,25 @@ does not declare them when it runs.
 
 | Variable | Meaning |
 |---|---|
-| `LASTDB_SOCKET_PATH` | The app socket. The launcher sets it. The client uses it first. |
+| `LASTDB_SOCKET_PATH` | The app socket. The launcher and `lastdb dev exec` set it. `lastdb_app_client` finds the socket from it, from `FOLDDB_SOCKET_PATH`, or from `LASTDB_HOME`. |
 | `LASTDB_APP` | The app id. The launcher sets it. The client sends it as `X-LastDB-App`. |
 | `LASTDB_APP_DATA` | The app's data folder. This app keeps no files of its own. A restricted source build puts Cargo's home here. |
-| `PAPERCUT_SOCKET_PATH` | A developer socket, used when `LASTDB_SOCKET_PATH` is unset. |
-| `LASTDB_SOCKET` | The owner socket an unrestricted install probe receives. Used when the two names above are unset. |
 | `PAPERCUT_REPORTER` | The reporter name of a sighting. Default `$USER`. |
 | `PAPERCUT_REQUEST_TIMEOUT_SECS` | The deadline of one request. Default 60. |
 
-When none of the socket names are set, the client uses `$LASTDB_HOME/data/folddb.sock`. The default home is `~/.lastdb`.
+The app talks to the node only through the `lastdb_app_client` crate, which
+`Cargo.toml` takes from a pinned commit of EdgeVector/lastdb. `Cargo.lock`
+holds the commit. The app builds no socket path and matches no error text.
 
 ## Build, release and install
 
 - CI (`.github/workflows/ci-required.yml`) runs format, clippy and a release
-  build. The repo has no tests.
+  build. The repo has no tests. Its `app-check` job starts a node with
+  `lastdb dev`, installs the app, and runs `scripts/app-check.sh` as the app
+  with the built `papercut` binary: file, see, list, close, census and the
+  rest, compared with expected values. In the same session it runs the
+  manifest's `prepare` and `probe` steps as written. The `package` job checks
+  the release asset on every run. The lint `app-ci-rules` is an error here.
 - A push to `main` publishes the darwin-arm64 binary as the release asset
   `build-<commit>` with its `SHA256SUMS`.
 - The app installs through the LastDB app registry. `lastdb-app.json` carries the
@@ -150,6 +155,9 @@ When none of the socket names are set, the client uses `$LASTDB_HOME/data/folddb
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
   `lastdb app install papercuts` installs it and places the schemas. On the
   primary, the install needs Tom's approval.
+- Version 0.4.1 keeps every command and output of 0.4.0 and replaces the
+  app's own HTTP client with `lastdb_app_client`. A developer socket is now
+  named by `LASTDB_SOCKET_PATH` alone.
 - Version 0.4.0 moved `Defect` from four named keys, whose values the app
   sent, to four marked fields. Its declaration removes the named keys and
   marks the fields in one update. On a database that holds `Defect` records

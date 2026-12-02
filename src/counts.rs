@@ -12,12 +12,10 @@
 //! `census` and in a write that would change that count. `recount` lists the
 //! `Defect` keys of each state and writes the exact numbers.
 
-use anyhow::{bail, ensure, Result};
-use serde_json::Value;
-
 use crate::model::STATES;
 use crate::schemas::STATE_COUNT;
-use crate::store::{self, Fields, Key, Read, Rows};
+use crate::store::{self, Fields, Key, Mutation, Read, Rows};
+use anyhow::{bail, ensure, Result};
 
 pub const RECOUNT_HINT: &str =
     "run `papercut recount` to write the exact count of each state from the papercut keys";
@@ -125,7 +123,7 @@ impl Counts {
     /// The count mutations of one `Defect` change. `from` is its state before
     /// the write, `None` for a new papercut. `to` is its state after. A change
     /// that keeps the state changes no count.
-    pub fn moved(&self, from: Option<&str>, to: &str) -> Result<Vec<Value>> {
+    pub fn moved(&self, from: Option<&str>, to: &str) -> Result<Vec<Mutation>> {
         if from == Some(to) {
             return Ok(Vec::new());
         }
@@ -141,7 +139,7 @@ impl Counts {
         Ok(mutations)
     }
 
-    fn replace(&self, state: &str, count: u64) -> Result<Value> {
+    fn replace(&self, state: &str, count: u64) -> Result<Mutation> {
         let Some(held) = &self.held[index(state)?] else {
             bail!("the count record of state '{state}' is missing; {RECOUNT_HINT}");
         };
@@ -157,7 +155,7 @@ impl Counts {
     /// no record is and a `replace` at the read revision where one is. A
     /// replace is sent also when the number does not change, so the write
     /// fails when any count changed after this read.
-    pub fn exact(&self, totals: &[u64]) -> Result<Vec<Value>> {
+    pub fn exact(&self, totals: &[u64]) -> Result<Vec<Mutation>> {
         ensure!(
             totals.len() == STATES.len(),
             "a recount needs {} totals, got {}",
