@@ -134,9 +134,9 @@ does not declare them when it runs.
 | `PAPERCUT_REPORTER` | The reporter name of a sighting. Default `$USER`. |
 | `PAPERCUT_REQUEST_TIMEOUT_SECS` | The deadline of one request. Default 60. |
 
-The app talks to the node only through the `lastdb_app_client` crate, which
-`Cargo.toml` takes from a pinned commit of EdgeVector/lastdb. `Cargo.lock`
-holds the commit. The app builds no socket path and matches no error text.
+The app talks to the node through the `lastdb_app_client` crate. `Cargo.toml`
+pins its crates.io version, and `Cargo.lock` records the package checksum.
+The app builds no socket path and matches no error text.
 
 ## Build, release and install
 

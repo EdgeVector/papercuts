@@ -18,8 +18,8 @@
 - Keep raw logs, receipts, and generated output outside Git. The CI summary
   and artifacts are the validation record.
 - Builds and validation run in GitHub Actions.
-- The app reaches a node only through the `lastdb_app_client` crate (pinned by
-  commit in `Cargo.toml`) and, in CI, the `lastdb` command. Do not build a
+- The app reaches a node only through the `lastdb_app_client` crate (pinned to
+  a crates.io version in `Cargo.toml`) and, in CI, the `lastdb` command. Do not build a
   socket path, do not call a raw `/api/` or `/v1/` route, and do not match on
   error text. CI starts its node with `lastdb dev`; the `app-ci-rules` lint is
   an error in this repo.
