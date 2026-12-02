@@ -61,19 +61,30 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  app-ci-rules:
+    name: app-ci-rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      # Warnings only for now (EdgeVector/.github app-ci-rules); a later change makes it an error.
+      - uses: EdgeVector/.github/app-ci-rules@9b01d69243aa1dabd02bef12f141fc8230a5a693
+
   ci-required:
     name: ci-required
     if: ${{ always() }}
-    needs: [gate, build-macos]
+    needs: [gate, build-macos, app-ci-rules]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every needed job to succeed
         env:
           GATE_RESULT: ${{ needs.gate.result }}
           MACOS_RESULT: ${{ needs.build-macos.result }}
+          RULES_RESULT: ${{ needs.app-ci-rules.result }}
         run: |
           test "$GATE_RESULT" = "success" || { echo "gate: $GATE_RESULT" >&2; exit 1; }
           test "$MACOS_RESULT" = "success" || { echo "build-macos: $MACOS_RESULT" >&2; exit 1; }
+          test "$RULES_RESULT" = "success" || { echo "app-ci-rules: $RULES_RESULT" >&2; exit 1; }
 
   release:
     name: release
