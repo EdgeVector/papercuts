@@ -17,7 +17,7 @@ path = "src/main.rs"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
-lastdb_app_client = { git = "https://github.com/EdgeVector/lastdb", rev = "cb0e315d20fd1238a2bcba8442f7d9a1db195405" }
+lastdb_app_client = "=0.26.0"
 serde_json = "1"
 sha2 = "0.10"
 
