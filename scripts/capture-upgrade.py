@@ -26,7 +26,7 @@ BASELINE = "504ce3f57f888a7257101f223157a885573be89f"
 BASELINE_DIGEST = "d744b47d7072b8e4989390a21afd7f0fd002d0adb2a3fbe397bc81bdf1405654"
 REPO = "EdgeVector/papercuts"
 ASSET = "papercut-darwin-arm64"
-STATES = "open,partial,fixed,verified,wontfix,retired,duplicate"
+STATES = ("open", "partial", "fixed", "verified", "wontfix", "retired", "duplicate")
 
 
 def digest(path):
@@ -139,11 +139,12 @@ class Capture:
         ]
 
     def snapshot(self, session, binary, label, slugs):
-        calls = [
-            (f"{label}-list", self.pc(session, binary, "list", "--state", STATES, "--limit", "1000", "--json")),
-            (f"{label}-list-tsv", self.pc(session, binary, "list", "--state", STATES, "--limit", "1000")),
-            (f"{label}-census", self.pc(session, binary, "census", "--json")),
-        ]
+        calls = [(f"{label}-census", self.pc(session, binary, "census", "--json"))]
+        for state in STATES:
+            calls.extend([
+                (f"{label}-list-{state}", self.pc(session, binary, "list", "--state", state, "--limit", "1000", "--json")),
+                (f"{label}-list-{state}-tsv", self.pc(session, binary, "list", "--state", state, "--limit", "1000")),
+            ])
         for slug in slugs:
             calls.extend([
                 (f"{label}-{slug}-show", self.pc(session, binary, "show", slug, "--json")),

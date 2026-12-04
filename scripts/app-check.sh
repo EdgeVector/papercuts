@@ -20,7 +20,6 @@ nonce="${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
 first="ci-delivery-$nonce"
 second="ci-archive-$nonce"
 third="ci-workflow-$nonce"
-states="open,partial,fixed,verified,wontfix,retired,duplicate"
 
 capture() {
   local label="$1"
@@ -48,8 +47,8 @@ capture_json list-open list --json
 capture_json list-priority list --severity p0,p1 --json
 capture_json list-component list --component "$first" --json
 capture_json close close "$first" --state fixed --evidence "Recorded workflow completion" --fixed-by "CI operational capture" --json
-capture_json list-all-states list --state "$states" --limit 1000 --json
-capture list-seven-column-tsv list --state "$states" --limit 1000
+capture_json list-fixed-after-close list --state fixed --limit 1000 --json
+capture list-seven-column-tsv list --limit 1000
 capture_json census census --json
 capture_json count-priority count --state open --severity p0,p1 --json
 capture_json count-fixed count --state fixed --json
