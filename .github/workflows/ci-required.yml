@@ -5,7 +5,8 @@
 # build-macos   the darwin-arm64 release build, kept as a workflow artifact.
 # app-check     the built binary runs as the installed app on a real node
 #               (`lastdb dev`): file, see, list, close, census and the rest,
-#               compared with expected values. Then the manifest's own prepare
+#               with native command and JSON capture for manual review. Then
+#               the manifest's own prepare
 #               and probe steps run in the same session.
 # package       checks the release asset of the built binary on every run.
 # app-ci-rules  the app CI rules lint, an error for this repo.

@@ -9,8 +9,10 @@
 //!
 //! The app never recomputes a count by itself and has no second way to read
 //! one. A missing count record is an error that names `papercut recount`, in
-//! `census` and in a write that would change that count. `recount` lists the
-//! `Defect` keys of each state and writes the exact numbers.
+//! `census` and in a write that would change that count. The sole exception
+//! is the first file into a proven-empty store: it creates all seven records
+//! with the Defect and its first Sighting. `recount` lists the `Defect` keys
+//! of each state and writes the exact numbers.
 
 use crate::model::STATES;
 use crate::schemas::STATE_COUNT;
@@ -66,6 +68,10 @@ impl Counts {
         );
         let mut held = Vec::with_capacity(STATES.len());
         for (state, rows) in STATES.iter().zip(found) {
+            ensure!(
+                !rows.truncated && rows.rows.len() <= 1,
+                "the read of the count of '{state}' is incomplete; {RECOUNT_HINT}"
+            );
             let Some(row) = rows.rows.into_iter().next() else {
                 held.push(None);
                 continue;
@@ -118,6 +124,34 @@ impl Counts {
             .iter()
             .map(|held| held.as_ref().and_then(|held| held.count))
             .collect()
+    }
+
+    /// Whether every expected count record is absent. A partial set or an
+    /// unreadable count is not fresh and must keep the normal recount path.
+    pub fn all_missing(&self) -> bool {
+        self.held.iter().all(Option::is_none)
+    }
+
+    /// The seven conditional creates for the first papercut in a
+    /// proven-empty store. Each key remains conditioned absent, so a racing
+    /// writer or recount makes the whole write conflict and the caller reads
+    /// again instead of replaying these zero values.
+    pub fn initial(&self) -> Result<Vec<Mutation>> {
+        ensure!(
+            self.all_missing(),
+            "count records are not all absent; {RECOUNT_HINT}"
+        );
+        Ok(STATES
+            .iter()
+            .map(|state| {
+                store::mutation(
+                    STATE_COUNT,
+                    &Key::hash(*state),
+                    &record(state, if *state == "open" { 1 } else { 0 }),
+                    None,
+                )
+            })
+            .collect())
     }
 
     /// The count mutations of one `Defect` change. `from` is its state before
