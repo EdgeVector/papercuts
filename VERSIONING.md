@@ -1,0 +1,17 @@
+# Papercuts compatibility contract
+
+Papercuts remains experimental at 0.x. Its defect lifecycle, agent-facing command output and repair workflow have not been frozen as a reviewed 1.0 contract. Promotion requires the review and preservation evidence in the [common LastDB app versioning policy](https://github.com/EdgeVector/lastdb/blob/main/docs/app-versioning.md).
+
+## Supported public surface
+
+The current surface includes documented `papercut` commands and options, exit behavior and JSON output; symptom normalization and deduplication; defect states; append-only sightings; and metadata-only receipts. Preserve the `papercuts/Defect`, `papercuts/Sighting` and `papercuts/StateCount` schema identities, primary keys and marked alternate fields.
+
+Compatible upgrades preserve existing defects, sightings, counts and their key-based access. Defect and Sighting values stay separate; StateCount stores counts rather than copies of defects. This release changes no data, schema, key layout, SDK or runtime dependency.
+
+An incompatible public change increments the experimental minor version after compatibility review. Compatible fixes, documentation and release tooling increment the patch. Experimental status does not permit data loss.
+
+## Version sources and release evidence
+
+`lastdb-app.json` and `Cargo.toml`'s package version produce the release. Clap's version output derives from that package version. `Cargo.lock` repeats the root version as generated resolution metadata; it is updated with the package rather than defining an independent release. Dependency and data-format versions are independent.
+
+The canonical vendored checker runs in the existing source gate. Keep the real installed-app command operations, manifest prepare/probe path, macOS binary/package checks, accepted-main release asset and asset-install verification. Those CI operations and their cleanup must pass before publication; the source check alone does not prove compatibility or 1.0 readiness.

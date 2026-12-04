@@ -1,5 +1,7 @@
 # papercuts
 
+Release compatibility and version sources: [VERSIONING.md](VERSIONING.md).
+
 A LastDB app that records papercuts. A papercut is friction you hit during real
 work: a tool that misbehaves, a confusing error, a stale rule, a manual
 workaround.
