@@ -1,7 +1,7 @@
 [package]
 autotests = false
 name = "papercuts"
-version = "0.4.4"
+version = "0.4.5"
 edition = "2021"
 rust-version = "1.85"
 description = "Papercuts over LastDB: a small Defect record plus an append-only Sighting list"

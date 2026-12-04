@@ -12,6 +12,7 @@ bash -n scripts/registry-prepare.sh
 bash -n scripts/app-check.sh
 bash -n scripts/release-asset.sh
 bash -n scripts/run-manifest-steps.sh
+python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("scripts/capture-upgrade.py").read_text())'
 
 echo "== manifest =="
 want_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"

@@ -105,13 +105,18 @@ a `Defect` field, only the number of papercuts in each state.
   revisions the command read, in the same `/v1/write` request. A concurrent
   command that changed a count first makes the write fail with HTTP 409, and
   the command reads again, so no count is lost.
-- The app does not recompute a count by itself and has no second read path.
-  When a count record is missing, `census` and a write that would change that
-  count fail with a message that names `papercut recount`. `recount` reads the
+- The first `file` on a proven-empty app store creates the Defect, its first
+  Sighting and all seven StateCount records together. It proves empty primary-key
+  membership of all three schemas and conditions each count create on absence.
+  A concurrent initializer loses the atomic write and reads again. This path
+  never resets existing counts or repairs uncertain existing data.
+- Otherwise, the app does not recompute a count by itself. When a required count
+  is missing, `census` and a write that would change it fail with a message that
+  names `papercut recount`. `recount` reads the
   count records, counts the `Defect` keys of each state, and writes all seven
   counts in one write at the revisions it read. A change in between fails that
-  write, and it counts again. Run it after the first install of `StateCount`,
-  and whenever a count is in doubt.
+  write, and it counts again. Run it for an existing uncounted store or when a
+  count is in doubt. A fresh ordinary filing requires no manual recount.
 - `count` (the p0 and p1 gate) asks for keys only and counts them. The app API
   has no count route.
 - A change of the marks is a schema update. LastDB then fills the changed key
@@ -146,7 +151,13 @@ The app builds no socket path and matches no error text.
   build. The repo has no tests. Its `app-check` job starts a node with
   `lastdb dev`, installs the app, and runs `scripts/app-check.sh` as the app
   with the built `papercut` binary: file, see, list, close, census and the
-  rest, compared with expected values. In the same session it runs the
+  rest, captured for manual review without fixed-output expectations. It also
+  captures fresh and concurrent filings, upgrades generated 0.4.3 data to the
+  candidate and stops/starts that same owner before further reads and writes.
+  These are native dev declarations/grants and app binary/data operations,
+  not signed registry activation. CI records sources, verified binary digests,
+  actual output and cleanup in a 14-day artifact; a successful command alone
+  does not qualify preservation. In the same session it runs the
   manifest's `prepare` and `probe` steps as written. The `package` job checks
   the release asset on every run. The lint `app-ci-rules` is an error here.
 - A push to `main` publishes the darwin-arm64 binary as the release asset
