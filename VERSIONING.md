@@ -2,6 +2,8 @@
 
 Papercuts remains experimental at 0.x. Its defect lifecycle, agent-facing command output and repair workflow have not been frozen as a reviewed 1.0 contract. Promotion requires the review and preservation evidence in the [common LastDB app versioning policy](https://github.com/EdgeVector/lastdb/blob/main/docs/app-versioning.md).
 
+A `stable` registry channel is a distribution lane. It does not change the app's declared stability or compatibility promise.
+
 ## Supported public surface
 
 The current surface includes documented `papercut` commands and options, exit behavior and JSON output; symptom normalization and deduplication; defect states; append-only sightings; and metadata-only receipts. Preserve the `papercuts/Defect`, `papercuts/Sighting` and `papercuts/StateCount` schema identities, primary keys and marked alternate fields.
