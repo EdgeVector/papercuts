@@ -217,12 +217,37 @@ impl Store {
                 return Ok(answers);
             }
         })?;
+        ensure!(
+            answers.len() == reads.len(),
+            "a keyed read returned {} answers for {} queries",
+            answers.len(),
+            reads.len()
+        );
         for answer in &answers {
             if let Answer::Error(api) = answer {
                 bail!("a keyed read failed: {}: {}", api.code, api.message);
             }
         }
         Ok(answers)
+    }
+
+    /// True only when each named schema has no primary key at all. This uses
+    /// one bounded key-list read per schema in one request. A key, a cursor,
+    /// a failed read, or an answer of the wrong shape is not proof of an empty
+    /// schema and therefore returns false (or an error for the failed read).
+    pub fn primary_keys_are_empty(&self, schema_names: &[&str]) -> Result<bool> {
+        let reads: Vec<sdk::Read> = schema_names
+            .iter()
+            .map(|schema| sdk::Read::key_list(&schemas::runtime_name(schema)).limit(1))
+            .collect();
+        let answers = self.batch(&reads)?;
+        for answer in answers {
+            let page = answer.into_keys()?;
+            if !page.keys.is_empty() || next_cursor(page.next_cursor).is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Run independent keyed reads in shared requests. Each read follows its

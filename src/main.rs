@@ -677,7 +677,22 @@ fn file(store: &Store, args: FileArgs) -> Result<u8> {
                 reference: &args.reference,
             })?,
         ];
-        mutations.extend(counts.moved(None, "open")?);
+        if counts.all_missing()
+            && store
+                .primary_keys_are_empty(&[DEFECT, SIGHTING, STATE_COUNT])
+                .with_context(|| {
+                    format!(
+                        "cannot prove a fresh empty papercuts store; {}",
+                        counts::RECOUNT_HINT
+                    )
+                })?
+        {
+            // The two records above plus these seven absent-conditioned
+            // creates are one atomic first-file write.
+            mutations.extend(counts.initial()?);
+        } else {
+            mutations.extend(counts.moved(None, "open")?);
+        }
         match store.write(mutations)? {
             WriteOutcome::Done => {
                 if args.json {
