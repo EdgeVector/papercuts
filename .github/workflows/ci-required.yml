@@ -74,7 +74,7 @@ jobs:
     name: app-check
     needs: [build-macos]
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -96,14 +96,24 @@ jobs:
           set -euo pipefail
           lastdb dev up --json
           lastdb dev install owner "$PWD"
-      - name: The real check, as the installed app
+      - name: Capture ordinary commands as the installed app
         env:
           RELEASE_DIR: ${{ runner.temp }}/release
+          PAPERCUT_OPERATION_CAPTURE: ${{ runner.temp }}/papercuts-operations
         run: |
           set -euo pipefail
           chmod +x "$RELEASE_DIR/papercut-darwin-arm64"
           PAPERCUT_BIN="$RELEASE_DIR/papercut-darwin-arm64" \
             lastdb dev exec --as-app papercuts owner -- bash scripts/app-check.sh
+      - name: Capture fresh filings and the pinned prior-version upgrade on owned sessions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_DIR: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          python3 scripts/capture-upgrade.py \
+            --candidate-binary "$RELEASE_DIR/papercut-darwin-arm64" \
+            --output-dir "$RUNNER_TEMP/papercuts-compatibility"
       - name: The manifest's prepare and probe steps, as written
         run: |
           set -euo pipefail
@@ -113,6 +123,16 @@ jobs:
       - name: Stop the node and delete its session
         if: ${{ always() }}
         run: lastdb dev down --delete
+      - name: Retain operation captures for manual compatibility review
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: papercuts-operations-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/papercuts-operations/
+            ${{ runner.temp }}/papercuts-compatibility/
+          retention-days: 14
+          if-no-files-found: error
 
   package:
     name: package
