@@ -187,5 +187,5 @@ The app builds no socket path and matches no error text.
   is for a developer on the owner socket, or for the app after the launcher
   starts it with `LASTDB_APP`.
 
-A trial uses a node on synthetic data with `EXEMEM_ENV=dev`. It never uses a
+A trial uses a node on synthetic data with `LASTDB_CLOUD_ENV=dev`. It never uses a
 copy of the primary.
