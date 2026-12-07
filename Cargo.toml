@@ -4,6 +4,7 @@ name = "papercuts"
 version = "0.4.5"
 edition = "2021"
 rust-version = "1.85"
+license = "Apache-2.0"
 description = "Papercuts over LastDB: a small Defect record plus an append-only Sighting list"
 publish = false
 
