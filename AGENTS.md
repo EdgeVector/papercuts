@@ -13,7 +13,7 @@
   records.
 - `lastdb-app.json` owns the schema declarations. Change a schema there.
 - Never copy the primary database. A trial node uses synthetic data and
-  `EXEMEM_ENV=dev`.
+  `"dev", LASTSEEK_EMBEDDER=LASTDB_CLOUD_ENV="dev", EXEMEM_ENV="dev", LASTSEEK_EMBEDDER=dev`.
 - A schema or app install on the primary needs Tom's approval.
 - Keep raw logs, receipts, and generated output outside Git. The CI summary
   and artifacts are the validation record.
