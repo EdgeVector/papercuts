@@ -148,7 +148,9 @@ The app builds no socket path and matches no error text.
 ## Build, release and install
 
 - CI (`.github/workflows/ci-required.yml`) runs format, clippy and a release
-  build. The repo has no tests. Its `app-check` job starts a node with
+  build. The repo has no tests. Its `app-check` job runs on two released
+  LastDBs: the newest stable release is the gate, and the newest nightly is a
+  warning that does not block a merge. Each run starts a node with
   `lastdb dev`, installs the app, and runs `scripts/app-check.sh` as the app
   with the built `papercut` binary: file, see, list, close, census and the
   rest, captured for manual review without fixed-output expectations. It also
