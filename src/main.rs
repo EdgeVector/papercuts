@@ -257,7 +257,7 @@ fn main() -> ExitCode {
             eprintln!("papercut: error: {text}");
             if text.contains("no schema is named") || text.contains("App schema not loaded") {
                 eprintln!(
-                    "papercut: the app schemas are not on this node. The installer places them from lastdb-app.json. On the primary that needs Tom's approval."
+                    "papercut: the app schemas are not on this node. Install the app from lastdb-app.json so LastDB places its schemas."
                 );
             }
             ExitCode::from(1)
@@ -821,7 +821,7 @@ fn close(store: &Store, args: CloseArgs) -> Result<u8> {
     let duplicate_of = given(&args.duplicate_of);
     match args.state.as_str() {
         "wontfix" => {
-            // wontfix means Tom decided. It needs the decision record.
+            // wontfix records an accepted decision; a new sighting never reopens it.
             let slug = decision_ref.as_deref().context(
                 "wontfix needs --decision-ref <slug of the decision record>. For a bookkeeping close use --state retired",
             )?;

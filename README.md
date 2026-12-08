@@ -39,7 +39,7 @@ same problem, or repeat the command with `--new` for a different one.
 
 `open`, `partial`, `fixed`, `verified`, `wontfix`, `retired`, `duplicate`.
 
-- `wontfix` means Tom decided not to repair it. It requires `--decision-ref`,
+- `wontfix` means an accepted decision declined to repair it. It requires `--decision-ref`,
   the slug of the decision record. A sighting never reopens it.
 - `retired` is a bookkeeping close, for example stale by age. A sighting
   reopens it.
@@ -169,7 +169,7 @@ The app builds no socket path and matches no error text.
   and verifies the release asset of the installed commit, or builds from source.
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
   `lastdb app install papercuts` installs it and places the schemas. On the
-  primary, the install needs Tom's approval.
+  primary, the install requires node-owner approval.
 - Version 0.4.1 keeps every command and output of 0.4.0 and replaces the
   app's own HTTP client with `lastdb_app_client`. A developer socket is now
   named by `LASTDB_SOCKET_PATH` alone.
