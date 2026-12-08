@@ -14,7 +14,7 @@
 - `lastdb-app.json` owns the schema declarations. Change a schema there.
 - Never copy the primary database. A trial node uses synthetic data and
   `LASTDB_CLOUD_ENV=dev`.
-- A schema or app install on the primary needs Tom's approval.
+- A schema or app install on the primary requires node-owner approval.
 - Keep raw logs, receipts, and generated output outside Git. The CI summary
   and artifacts are the validation record.
 - Builds and validation run in GitHub Actions.

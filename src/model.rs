@@ -232,7 +232,7 @@ pub fn sighting_effect(state: &str) -> Result<SightingEffect> {
         "fixed" => effect("fixed", "sighting", true, "known"),
         // A sighting after a verified fix is a real regression.
         "verified" => effect("open", "reopen", false, "regression"),
-        // Tom decided. A sighting never reopens it.
+        // wontfix records an accepted decision; a new sighting never reopens it.
         "wontfix" => effect("wontfix", "sighting", false, "known"),
         // A bookkeeping close. A sighting reopens it.
         "retired" => effect("open", "reopen", false, "reopened"),
