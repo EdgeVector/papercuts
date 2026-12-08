@@ -3,6 +3,7 @@
 .DS_Store
 .env
 *.local
+.portal-worktree
 
 # Generated operational output stays outside Git.
 /.evidence/
