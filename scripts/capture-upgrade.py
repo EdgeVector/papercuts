@@ -84,7 +84,6 @@ class Capture:
             if name in ("GH_TOKEN", "GITHUB_TOKEN") or name.startswith(("LASTDB_", "FOLDDB_")):
                 self.env.pop(name)
         self.env["LASTDB_CLOUD_ENV"] = "dev"
-        self.env["EXEMEM_ENV"] = "dev"  # read by LastDB releases before LASTDB_CLOUD_ENV
         self.sessions = {}
 
     def run(self, label, argv, gh=False, check=True, timeout=120, output_path=None):
