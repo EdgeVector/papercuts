@@ -16,23 +16,19 @@ import sys
 
 
 def _find_python_311():
-    home_bin = Path.home() / ".local" / "bin"
     candidates = [
         os.environ.get("PYTHON3", ""),
         shutil.which("python3.13") or "",
         shutil.which("python3.12") or "",
         shutil.which("python3.11") or "",
+        "/opt/homebrew/bin/python3",
         "/opt/homebrew/bin/python3.13",
         "/opt/homebrew/bin/python3.12",
         "/opt/homebrew/bin/python3.11",
-        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
         "/usr/local/bin/python3.13",
         "/usr/local/bin/python3.12",
         "/usr/local/bin/python3.11",
-        "/usr/local/bin/python3",
-        str(home_bin / "python3.13"),
-        str(home_bin / "python3.12"),
-        str(home_bin / "python3.11"),
     ]
     seen = set()
     for candidate in candidates:
