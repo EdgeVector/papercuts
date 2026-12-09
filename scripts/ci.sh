@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+echo "== app versioning =="
 python3 scripts/check-app-versioning.py
 
 echo "== shell syntax =="
@@ -16,6 +17,11 @@ python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("scripts/capture-upgrade
 
 echo "== manifest =="
 want_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+lock_version="$(awk '/^name = "papercuts"$/{getline; if ($0 ~ /^version = "/) {gsub(/^version = "|"$/, ""); print; exit}}' Cargo.lock)"
+if [ "$lock_version" != "$want_version" ]; then
+  echo "Cargo.lock: papercuts version is '$lock_version', want '$want_version'" >&2
+  exit 1
+fi
 jq -e --arg version "$want_version" '
   .app_id == "papercuts" and .version == $version
   and .dependencies == {}
