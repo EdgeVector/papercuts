@@ -1,6 +1,16 @@
 {
   "app_id": "papercuts",
-  "version": "0.4.8",
+  "version": "0.4.9",
+  "skills": {
+    "papercuts-file-friction": {
+      "path": "skills/papercuts-file-friction/SKILL.md",
+      "description": "Report a real workflow defect with Papercuts, let the app deduplicate it, and record the exact result."
+    },
+    "papercuts-triage-and-verify": {
+      "path": "skills/papercuts-triage-and-verify/SKILL.md",
+      "description": "Find open papercuts, inspect individual evidence and sightings, and record a supported closure or verification."
+    }
+  },
   "source": "https://github.com/EdgeVector/papercuts.git",
   "metadata": {
     "display_name": "Papercuts",
