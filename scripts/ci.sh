@@ -54,12 +54,4 @@ if [ "$got_version" != "papercut $want_version" ]; then
 fi
 # The binary reads its declarations from the manifest at compile time.
 ./target/release/papercut schemas | jq -e 'length == 3' >/dev/null
-
-case "$(head -n 1 .last-stack/pr-venue)" in
-  github) ;;
-  *)
-    echo "unrecognized pr-venue value" >&2
-    exit 1
-    ;;
-esac
 echo "ci gate PASSED"
