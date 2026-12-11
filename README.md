@@ -1,5 +1,11 @@
 # papercuts
 
+**Record the friction you hit in real work, with a dated list of sightings. CLI: papercut.**
+
+A [LastDB](https://lastdb.com) app. LastDB lets you build collaborative apps without running infrastructure.
+
+[All apps](https://lastdb.com/apps) · [Install LastDB](https://lastdb.com/docs/install) · [Build an app](https://lastdb.com/developer)
+
 Release compatibility and version sources: [VERSIONING.md](VERSIONING.md).
 
 A LastDB app that records papercuts. A papercut is friction you hit during real
@@ -191,3 +197,11 @@ The app builds no socket path and matches no error text.
 
 A trial uses a node on synthetic data with `LASTDB_CLOUD_ENV=dev`. It never uses a
 copy of the primary.
+
+## Contributing
+
+Open issues and pull requests in this repository. LastDB's
+[contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)
+and [code of conduct](https://github.com/EdgeVector/lastdb/blob/main/CODE_OF_CONDUCT.md)
+apply here too. Ask questions in
+[LastDB Discussions](https://github.com/EdgeVector/lastdb/discussions).
