@@ -151,8 +151,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "field_keys": {
         "state": {
@@ -245,8 +244,7 @@
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "field_versions": {
         "slug": 1,
@@ -281,8 +279,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "field_versions": {
         "state": 1,

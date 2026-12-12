@@ -27,7 +27,9 @@ jq -e --arg version "$want_version" '
   and .dependencies == {}
   and (.schemas | map(.name) == ["Defect", "Sighting", "StateCount"])
   and (.schemas | all(. as $s | ($s.fields | all(. as $f | $s.field_types[$f] != null and $s.field_descriptions[$f] != null))))
-  and (.schemas | all(.record_keys.alternates == {}))
+  and (.schemas[0].record_keys == {"primary": {"kind": "hash"}})
+  and (.schemas[1].record_keys == {"primary": {"kind": "hash_range", "range_type": "String"}})
+  and (.schemas[2].record_keys == {"primary": {"kind": "hash"}})
   and (.schemas[0].field_keys == {
         "state": {"alternate_key": {"order_by": ["severity"]}},
         "symptom_hash": {"alternate_key": true},
@@ -41,7 +43,7 @@ jq -e --arg version "$want_version" '
   and (.access.write == ["papercuts/Defect", "papercuts/Sighting", "papercuts/StateCount"])
   and (.access.extensions == [])
 ' lastdb-app.json >/dev/null || {
-  echo "lastdb-app.json: wrong app, version, schema list, a named alternate key, dependencies that are not an empty map, the marked fields of Defect, access, probe, an untyped field, or a step timeout outside 1..600 seconds" >&2
+  echo "lastdb-app.json: wrong app, version, schema list, record_keys.primary, dependencies that are not an empty map, the marked fields of Defect, access, probe, an untyped field, or a step timeout outside 1..600 seconds" >&2
   exit 1
 }
 
