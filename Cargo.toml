@@ -18,8 +18,8 @@ path = "src/main.rs"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
-lastdb_api = "1.0.0"
-lastdb_app_client = "=1.0.0"
+lastdb_api = "2.0.0"
+lastdb_app_client = "=2.0.0"
 serde_json = "1"
 sha2 = "0.10"
 

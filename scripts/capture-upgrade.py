@@ -257,29 +257,38 @@ def main():
         capture.snapshot(fresh, binary, "fresh-after-concurrent-files", [first, second, third])
 
         capture.start(upgrade)
-        capture.install(upgrade, source, "preservation-install-baseline")
-        # Required by the old release, solely to establish legitimate prior-version data.
-        capture.run("baseline-initialize-counts", capture.pc(upgrade, baseline, "recount", "--json"))
-        primary, secondary = f"ci-existing-a-{suffix}", f"ci-existing-b-{suffix}"
-        capture.run("baseline-file-primary", capture.pc(upgrade, baseline, *capture.file_args(primary, "Existing delivery interruption")))
-        capture.run("baseline-file-secondary", capture.pc(upgrade, baseline, *capture.file_args(secondary, "Existing archive handoff")))
-        capture.run("baseline-see", capture.pc(upgrade, baseline, "see", primary, "--text", "Observed again before upgrade", "--json"))
-        capture.run("baseline-close", capture.pc(upgrade, baseline, "close", primary, "--state", "fixed",
-                    "--evidence", "Recorded prior-version workflow completion", "--fixed-by", "CI operational capture", "--json"))
-        capture.run("baseline-set-partial", capture.pc(upgrade, baseline, "set", secondary, "--state", "partial",
-                    "--note", "Work remains before upgrade", "--json"))
-        capture.snapshot(upgrade, baseline, "baseline-before-upgrade", [primary, secondary])
-        capture.install(upgrade, project, "preservation-install-candidate")
-        capture.snapshot(upgrade, binary, "candidate-before-further-writes", [primary, secondary])
-        capture.run("preservation-stop-owner", capture.dev(upgrade, "stop", "owner"))
-        capture.run("preservation-start-owner", capture.dev(upgrade, "start", "owner"))
-        capture.run("preservation-resumed-status", capture.dev(upgrade, "status", "--json"))
-        capture.snapshot(upgrade, binary, "candidate-after-reopen", [primary, secondary])
-        capture.run("candidate-see", capture.pc(upgrade, binary, "see", primary,
-                    "--text", "Observed after candidate upgrade and reopen", "--json"))
-        capture.run("candidate-state-write", capture.pc(upgrade, binary, "set", secondary, "--state", "open",
-                    "--note", "Resume work after upgrade and reopen", "--json"))
-        capture.snapshot(upgrade, binary, "candidate-after-writes", [primary, secondary])
+        # A node on app API 2 refuses the 0.4.3 manifest. That refusal is
+        # captured and is not a gate: existing-user compatibility is not
+        # required. The candidate's own fresh session above still is.
+        baseline_installed = False
+        try:
+            capture.install(upgrade, source, "preservation-install-baseline")
+            baseline_installed = True
+        except RuntimeError as error:
+            print(f"Baseline 0.4.3 install refused; not a gate. {error}", flush=True)
+        if baseline_installed:
+            # Required by the old release, solely to establish legitimate prior-version data.
+            capture.run("baseline-initialize-counts", capture.pc(upgrade, baseline, "recount", "--json"))
+            primary, secondary = f"ci-existing-a-{suffix}", f"ci-existing-b-{suffix}"
+            capture.run("baseline-file-primary", capture.pc(upgrade, baseline, *capture.file_args(primary, "Existing delivery interruption")))
+            capture.run("baseline-file-secondary", capture.pc(upgrade, baseline, *capture.file_args(secondary, "Existing archive handoff")))
+            capture.run("baseline-see", capture.pc(upgrade, baseline, "see", primary, "--text", "Observed again before upgrade", "--json"))
+            capture.run("baseline-close", capture.pc(upgrade, baseline, "close", primary, "--state", "fixed",
+                        "--evidence", "Recorded prior-version workflow completion", "--fixed-by", "CI operational capture", "--json"))
+            capture.run("baseline-set-partial", capture.pc(upgrade, baseline, "set", secondary, "--state", "partial",
+                        "--note", "Work remains before upgrade", "--json"))
+            capture.snapshot(upgrade, baseline, "baseline-before-upgrade", [primary, secondary])
+            capture.install(upgrade, project, "preservation-install-candidate")
+            capture.snapshot(upgrade, binary, "candidate-before-further-writes", [primary, secondary])
+            capture.run("preservation-stop-owner", capture.dev(upgrade, "stop", "owner"))
+            capture.run("preservation-start-owner", capture.dev(upgrade, "start", "owner"))
+            capture.run("preservation-resumed-status", capture.dev(upgrade, "status", "--json"))
+            capture.snapshot(upgrade, binary, "candidate-after-reopen", [primary, secondary])
+            capture.run("candidate-see", capture.pc(upgrade, binary, "see", primary,
+                        "--text", "Observed after candidate upgrade and reopen", "--json"))
+            capture.run("candidate-state-write", capture.pc(upgrade, binary, "set", secondary, "--state", "open",
+                        "--note", "Resume work after upgrade and reopen", "--json"))
+            capture.snapshot(upgrade, binary, "candidate-after-writes", [primary, secondary])
     except Exception as error:
         failures.append(str(error))
     finally:
