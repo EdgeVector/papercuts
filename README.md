@@ -177,6 +177,9 @@ The app builds no socket path and matches no error text.
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
   `lastdb app install papercuts` installs it and places the schemas. On the
   primary, the install requires node-owner approval.
+- Version 0.5.1 moves to `lastdb_app_client` 2.0.3 and `lastdb_api` 2.0.3
+  (LastDB API 65). A node on API 65 refuses a 2.0.0 client. Commands, output
+  and schemas do not change.
 - Version 0.5.0 moves to the strict LastDB API contract: `lastdb-app.json`
   declares `app_api_version` 2 and no `field_data_classifications`, and the
   app uses `lastdb_app_client` 2.0.0, whose requests, replies and errors are
