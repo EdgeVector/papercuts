@@ -155,8 +155,9 @@ The app builds no socket path and matches no error text.
 
 - CI (`.github/workflows/ci-required.yml`) runs format, clippy and a release
   build. The repo has no tests. Its `app-check` job runs on two released
-  LastDBs: the newest stable release is the gate, and the newest nightly is a
-  warning that does not block a merge. Each run starts a node with
+  LastDBs. The newest nightly is the gate. Stable lane advisory until a
+  stable LastDB with app API 2 ships; re-require it after that release. A
+  stable failure does not block a merge. Each run starts a node with
   `lastdb dev`, installs the app, and runs `scripts/app-check.sh` as the app
   with the built `papercut` binary: file, see, list, close, census and the
   rest, captured for manual review without fixed-output expectations. It also
@@ -178,10 +179,10 @@ The app builds no socket path and matches no error text.
   primary, the install requires node-owner approval.
 - Version 0.5.0 moves to the strict LastDB API contract: `lastdb-app.json`
   declares `app_api_version` 2 and no `field_data_classifications`, and the
-  app uses `lastdb_app_client` 1.0.0, whose requests, replies and errors are
-  the `lastdb_api` contract types. It needs a LastDB that serves app API
-  version 2; an older node refuses it. Commands, output and schemas do not
-  change.
+  app uses `lastdb_app_client` 2.0.0, whose requests, replies and errors are
+  the `lastdb_api` 2.0.0 contract types (LastDB API 62). It needs a LastDB
+  that serves app API version 2; an older node refuses it. Commands, output
+  and schemas do not change.
 - Version 0.4.1 keeps every command and output of 0.4.0 and replaces the
   app's own HTTP client with `lastdb_app_client`. A developer socket is now
   named by `LASTDB_SOCKET_PATH` alone.

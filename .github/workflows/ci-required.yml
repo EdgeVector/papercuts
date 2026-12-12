@@ -8,8 +8,9 @@
 #               with native command and JSON capture for manual review. Then
 #               the manifest's own prepare
 #               and probe steps run in the same session. It runs on two
-#               released LastDBs: the newest stable is the gate, the newest
-#               nightly is a warning that does not block.
+#               released LastDBs. The newest nightly is the gate. Stable lane
+#               advisory until a stable LastDB with app API 2 ships; re-require
+#               it after that release. A stable failure does not block.
 # package       checks the release asset of the built binary on every run.
 # app-ci-rules  the app CI rules lint, an error for this repo.
 # ci-required   the required check. It fails unless every job above passed.
@@ -21,8 +22,12 @@
 #               not a source build.
 #
 # Which LastDB (Tom, 2026-12-07): LastDB keeps the app contract and proves it on
-# every build. This app proves itself on a released LastDB, here. This repo does
-# not build LastDB and has no scheduled run for LastDB changes.
+# every build. This app proves itself on a released LastDB, here. app-check
+# runs on the newest stable release and on the newest nightly. The nightly leg
+# is the gate. Stable lane advisory until a stable LastDB with app API 2 ships;
+# re-require it after that release. A stable failure does not fail ci-required
+# and does not block a merge. release and asset-install are unchanged. This
+# repo does not build LastDB and has no scheduled run for LastDB changes.
 name: ci-required
 
 on:
@@ -88,8 +93,8 @@ jobs:
       fail-fast: false
       matrix:
         lastdb: [stable, nightly]
-    # The stable LastDB is the gate. The nightly is a warning.
-    continue-on-error: ${{ matrix.lastdb == 'nightly' }}
+    # Nightly is the gate. Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
+    continue-on-error: ${{ matrix.lastdb == 'stable' }}
     # LastDB releases only the Apple silicon build.
     runs-on: macos-15
     timeout-minutes: 20
@@ -161,11 +166,11 @@ jobs:
             ${{ runner.temp }}/papercuts-compatibility/
           retention-days: 14
           if-no-files-found: error
-      - name: Warn when the nightly breaks this app
-        if: ${{ failure() && matrix.lastdb == 'nightly' }}
+      - name: Warn when the stable lane breaks this app
+        if: ${{ failure() && matrix.lastdb == 'stable' }}
         shell: bash
         run: |
-          echo "::warning title=LastDB nightly::Papercuts does not pass on the newest LastDB nightly. This does not block. If the stable job passes, report the behavior Papercuts relies on to EdgeVector/lastdb, so it joins the app contract."
+          echo "::warning title=LastDB stable::Papercuts does not pass on the newest LastDB stable. Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release."
 
   package:
     name: package
@@ -205,6 +210,9 @@ jobs:
     needs: [gate, build-macos, app-check, package, app-ci-rules]
     runs-on: ubuntu-24.04
     steps:
+      # A matrix job with continue-on-error on its stable leg reports success
+      # here when only that leg fails: the nightly leg decides.
+      # Stable lane advisory until a stable LastDB with app API 2 ships; re-require it after that release.
       - name: Require every needed job to succeed
         env:
           GATE_RESULT: ${{ needs.gate.result }}
