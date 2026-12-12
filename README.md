@@ -141,7 +141,7 @@ does not declare them when it runs.
 
 | Variable | Meaning |
 |---|---|
-| `LASTDB_SOCKET_PATH` | The app socket. The launcher and `lastdb dev exec` set it. `lastdb_app_client` finds the socket from it, from `FOLDDB_SOCKET_PATH`, or from `LASTDB_HOME`. |
+| `LASTDB_SOCKET_PATH` | The app socket. The launcher and `lastdb dev exec` set it. `lastdb_app_client` finds the socket from it, else `owner.sock` in `LASTDB_HOME` (default `~/.lastdb`). |
 | `LASTDB_APP` | The app id. The launcher sets it. The client sends it as `X-LastDB-App`. |
 | `LASTDB_APP_DATA` | The app's data folder. This app keeps no files of its own. A restricted source build puts Cargo's home here. |
 | `PAPERCUT_REPORTER` | The reporter name of a sighting. Default `$USER`. |
@@ -176,6 +176,12 @@ The app builds no socket path and matches no error text.
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
   `lastdb app install papercuts` installs it and places the schemas. On the
   primary, the install requires node-owner approval.
+- Version 0.5.0 moves to the strict LastDB API contract: `lastdb-app.json`
+  declares `app_api_version` 2 and no `field_data_classifications`, and the
+  app uses `lastdb_app_client` 1.0.0, whose requests, replies and errors are
+  the `lastdb_api` contract types. It needs a LastDB that serves app API
+  version 2; an older node refuses it. Commands, output and schemas do not
+  change.
 - Version 0.4.1 keeps every command and output of 0.4.0 and replaces the
   app's own HTTP client with `lastdb_app_client`. A developer socket is now
   named by `LASTDB_SOCKET_PATH` alone.

@@ -8,23 +8,27 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, ensure, Context, Result};
-use serde_json::{json, Value};
-
-use lastdb_app_client::{self as sdk, Answer, Client, Error as ClientError};
-
-use crate::lastdb::{
-    answer_is_busy, backoff, is_busy, truncate, BUSY_ATTEMPTS, KEY_FILLING_ATTEMPTS,
+use lastdb_api::write::{OpCreate, OpReplace};
+use lastdb_api::{
+    FieldValues, FilePatch, KeyInput, OnlyTrue, OrderValue, Range, RangeAll, RangeFieldPrefix,
+    ReadByKey, ReadByRange, ReadKeyList, ReadKeysPage, ReadRecordsPage, SchemaName, WriteCreate,
+    WriteReplace,
 };
+use lastdb_app_client::{
+    ApiError, CallOptions, Client, Error as ClientError, ErrorEnvelope, ReadItem, ReadRequest,
+    ReadResult, WriteItem, WriteReply, WriteRequest,
+};
+use serde_json::Value;
+
+use crate::lastdb::{backoff, read_options, truncate, KEY_FILLING_ATTEMPTS};
 use crate::schemas;
 
-/// The node accepts at most this many reads in one request.
-const MAX_BATCH_QUERIES: usize = sdk::READS_PER_REQUEST;
 const MAX_PAGES: usize = 500;
 /// Keys or records asked for in one page of a range.
 const PAGE_LIMIT: usize = 200;
 
 /// One mutation of a write list.
-pub type Mutation = sdk::Write;
+pub type Mutation = WriteItem;
 
 pub type Fields = BTreeMap<String, String>;
 
@@ -49,14 +53,14 @@ impl Key {
         }
     }
 
-    fn to_sdk(&self) -> sdk::Key {
-        sdk::Key {
-            hash: Some(self.hash.clone()),
+    fn to_input(&self) -> KeyInput {
+        KeyInput {
+            hash: self.hash.clone(),
             range: self.range.clone(),
         }
     }
 
-    fn from_sdk(key: &sdk::Key) -> Option<Self> {
+    fn from_reply(key: &lastdb_api::Key) -> Option<Self> {
         Some(Self {
             hash: key.hash.clone()?,
             range: key.range.clone(),
@@ -118,28 +122,40 @@ impl Read {
     /// the cursor, and `via` when it reads through a marked field. A prefix
     /// is a list of whole typed values, one for each `order_by` field from
     /// the left.
-    fn to_sdk(&self, limit: usize, cursor: Option<&str>, keys_only: bool) -> sdk::Read {
-        let schema = schemas::runtime_name(self.schema);
+    fn to_item(&self, limit: usize, cursor: Option<&str>, keys_only: bool) -> ReadItem {
+        let schema = SchemaName(schemas::runtime_name(self.schema));
         let range = match &self.filter {
             Filter::Key(key) => {
                 debug_assert!(self.via.is_none() && cursor.is_none() && !keys_only);
-                return sdk::Read::key(&schema, key.to_sdk());
+                return ReadItem::ByKey(ReadByKey {
+                    database: None,
+                    schema,
+                    key: key.to_input(),
+                    via: None,
+                    limit: None,
+                    cursor: None,
+                    keys_only: None,
+                    file: None,
+                    file_dir: None,
+                });
             }
-            Filter::Hash(hash) => json!({"hash": hash}),
-            Filter::FirstPart(hash, value) => json!({"hash": hash, "prefix": [value]}),
+            Filter::Hash(hash) => Range::All(RangeAll { hash: hash.clone() }),
+            Filter::FirstPart(hash, value) => Range::FieldPrefix(RangeFieldPrefix {
+                hash: Some(hash.clone()),
+                prefix: vec![OrderValue::String(value.clone())],
+            }),
         };
-        let mut read =
-            sdk::Read::range(&schema, range).limit(u32::try_from(limit).unwrap_or(u32::MAX));
-        if let Some(field) = self.via {
-            read = read.via(field);
-        }
-        if let Some(cursor) = cursor {
-            read = read.cursor(cursor);
-        }
-        if keys_only {
-            read = read.keys_only();
-        }
-        read
+        ReadItem::ByRange(ReadByRange {
+            database: None,
+            schema,
+            range,
+            via: self.via.map(str::to_owned),
+            limit: Some(limit),
+            cursor: cursor.map(str::to_owned),
+            keys_only: keys_only.then_some(true),
+            file: None,
+            file_dir: None,
+        })
     }
 }
 
@@ -186,49 +202,50 @@ impl Store {
         &self.client
     }
 
-    /// One request of at most 64 reads, one answer for each, in order. A busy
-    /// node is asked again. A read through a key that LastDB is still filling
-    /// is sent again by its code. Any other failed read is an error.
-    fn batch(&self, reads: &[sdk::Read]) -> Result<Vec<Answer>> {
-        ensure!(
-            reads.len() <= MAX_BATCH_QUERIES,
-            "a read holds at most {MAX_BATCH_QUERIES} queries"
-        );
-        let answers = sdk::retry_key_filling(KEY_FILLING_ATTEMPTS, || {
-            let mut attempt = 0u32;
-            loop {
-                attempt += 1;
-                let result = self.client.read(reads);
-                let busy = match &result {
-                    Ok(answers) => answers.iter().any(answer_is_busy),
-                    Err(error) => is_busy(error),
-                };
-                if busy && attempt < BUSY_ATTEMPTS {
-                    std::thread::sleep(backoff(attempt));
-                    continue;
-                }
-                let answers = result?;
-                if let Some(Answer::Error(api)) = answers
-                    .iter()
-                    .find(|answer| matches!(answer, Answer::Error(api) if api.is_key_filling()))
-                {
-                    return Err(ClientError::from(api.clone()));
-                }
-                return Ok(answers);
+    /// One read list, one answer for each read, in order. The generated
+    /// client splits a list over the node's limit and sends a retryable
+    /// refusal of the whole request again. A read item refused with a
+    /// retryable code (a busy node, a key that LastDB is still filling) is
+    /// answered inside HTTP 200, so the list is sent again here. Any other
+    /// failed read is an error.
+    fn batch(&self, reads: &[ReadItem]) -> Result<Vec<ReadResult>> {
+        let request = ReadRequest {
+            reads: reads.to_vec(),
+        };
+        let options = read_options();
+        let mut attempt = 0u32;
+        let results = loop {
+            attempt += 1;
+            let results = self
+                .client
+                .read(&request, &options)
+                .context("a keyed read failed")?
+                .results;
+            let retryable = results.iter().any(|result| {
+                matches!(result, ReadResult::Error(envelope) if ApiError::item(envelope).retryable())
+            });
+            if retryable && attempt < KEY_FILLING_ATTEMPTS {
+                std::thread::sleep(backoff(attempt));
+                continue;
             }
-        })?;
+            break results;
+        };
         ensure!(
-            answers.len() == reads.len(),
+            results.len() == reads.len(),
             "a keyed read returned {} answers for {} queries",
-            answers.len(),
+            results.len(),
             reads.len()
         );
-        for answer in &answers {
-            if let Answer::Error(api) = answer {
-                bail!("a keyed read failed: {}: {}", api.code, api.message);
+        for result in &results {
+            if let ReadResult::Error(envelope) = result {
+                bail!(
+                    "a keyed read failed: {}: {}",
+                    envelope.error.code.as_str(),
+                    envelope.error.message
+                );
             }
         }
-        Ok(answers)
+        Ok(results)
     }
 
     /// True only when each named schema has no primary key at all. This uses
@@ -236,13 +253,21 @@ impl Store {
     /// a failed read, or an answer of the wrong shape is not proof of an empty
     /// schema and therefore returns false (or an error for the failed read).
     pub fn primary_keys_are_empty(&self, schema_names: &[&str]) -> Result<bool> {
-        let reads: Vec<sdk::Read> = schema_names
+        let reads: Vec<ReadItem> = schema_names
             .iter()
-            .map(|schema| sdk::Read::key_list(&schemas::runtime_name(schema)).limit(1))
+            .map(|schema| {
+                ReadItem::KeyList(ReadKeyList {
+                    database: None,
+                    schema: SchemaName(schemas::runtime_name(schema)),
+                    keys_only: OnlyTrue,
+                    limit: Some(1),
+                    cursor: None,
+                })
+            })
             .collect();
         let answers = self.batch(&reads)?;
         for answer in answers {
-            let page = answer.into_keys()?;
+            let page = into_keys(answer)?;
             if !page.keys.is_empty() || next_cursor(page.next_cursor).is_some() {
                 return Ok(false);
             }
@@ -265,18 +290,18 @@ impl Store {
             if pending.is_empty() {
                 return Ok(out);
             }
-            let queries: Vec<sdk::Read> = pending
+            let queries: Vec<ReadItem> = pending
                 .iter()
                 .map(|(index, cursor)| {
                     let room = cap.saturating_sub(out[*index].rows.len()).max(1);
-                    reads[*index].to_sdk(room.min(PAGE_LIMIT), cursor.as_deref(), false)
+                    reads[*index].to_item(room.min(PAGE_LIMIT), cursor.as_deref(), false)
                 })
                 .collect();
             let results = self.batch(&queries)?;
             let mut next = Vec::new();
             for ((index, _), response) in pending.iter().zip(&results) {
                 let target = &mut out[*index];
-                let page = response.clone().into_records()?;
+                let page = into_records(response.clone())?;
                 let more = next_cursor(page.next_cursor);
                 let mut parsed = parse_rows(&page.records)?;
                 let room = cap.saturating_sub(target.rows.len());
@@ -323,17 +348,14 @@ impl Store {
             if pending.is_empty() {
                 return Ok(totals);
             }
-            let queries: Vec<sdk::Read> = pending
+            let queries: Vec<ReadItem> = pending
                 .iter()
-                .map(|(index, cursor)| reads[*index].to_sdk(PAGE_LIMIT, cursor.as_deref(), true))
+                .map(|(index, cursor)| reads[*index].to_item(PAGE_LIMIT, cursor.as_deref(), true))
                 .collect();
             let results = self.batch(&queries)?;
             let mut next = Vec::new();
             for ((index, _), response) in pending.iter().zip(&results) {
-                let page = response
-                    .clone()
-                    .into_keys()
-                    .context("a keyed count has no key array")?;
+                let page = into_keys(response.clone()).context("a keyed count has no key array")?;
                 totals[*index] = totals[*index].saturating_add(page.keys.len() as u64);
                 if let Some(cursor) = next_cursor(page.next_cursor) {
                     ensure!(
@@ -349,28 +371,26 @@ impl Store {
     }
 
     /// One app API write. The node commits every mutation in the list as a
-    /// unit and replies after the write is on disk. A busy node refused the
-    /// list before it changed anything, so only that refusal is sent again.
-    /// A timeout or a broken connection leaves the outcome unknown, so the
-    /// caller gets the error and decides.
+    /// unit and replies after the write is on disk. The generated client
+    /// sends a refusal made before the node changed anything (a busy node)
+    /// again. A timeout or a broken connection leaves the outcome unknown, so
+    /// the caller gets the error and decides.
     pub fn write(&self, mutations: Vec<Mutation>) -> Result<WriteOutcome> {
         let count = mutations.len();
         ensure!(count > 0, "a write holds at least one mutation");
-        let mut attempt = 0u32;
-        let result = loop {
-            attempt += 1;
-            match self.client.write(&mutations, None) {
-                Err(error) if is_busy(&error) && attempt < BUSY_ATTEMPTS => {
-                    std::thread::sleep(backoff(attempt));
-                }
-                other => break other,
-            }
-        };
+        let result = self
+            .client
+            .write(&WriteRequest { mutations }, &CallOptions::NONE);
         match result {
-            Err(ClientError::Conflict(api)) => Ok(WriteOutcome::Conflict(conflict_detail(&api))),
-            Err(error) => Err(error)
-                .context("LastDB did not confirm the write; read the record before a retry"),
-            Ok(sdk::Written::Applied { revisions }) => {
+            Err(error) => {
+                if let Some(api) = error.api().filter(|api| api.is_conflict()) {
+                    return Ok(WriteOutcome::Conflict(conflict_detail(api)));
+                }
+                Err(error)
+                    .context("LastDB did not confirm the write; read the record before a retry")
+            }
+            Ok(WriteReply::Applied(applied)) => {
+                let revisions = applied.revisions;
                 ensure!(
                     revisions.len() == count && revisions.iter().all(|id| !id.is_empty()),
                     "LastDB did not confirm the write: {} revisions for {count} mutations",
@@ -378,7 +398,7 @@ impl Store {
                 );
                 Ok(WriteOutcome::Done)
             }
-            Ok(sdk::Written::Pending { .. }) => {
+            Ok(WriteReply::Pending(_)) => {
                 bail!("LastDB did not confirm the write: the node kept it as a proposal")
             }
         }
@@ -387,12 +407,17 @@ impl Store {
 
 /// A 409 names the first mutation whose condition failed. `index` is its
 /// position in the list. `reason` is `exists`, `absent` or `revision`.
-fn conflict_detail(error: &sdk::ApiError) -> String {
-    let detail = match (error.index, &error.reason) {
-        (Some(index), Some(reason)) if !error.message.is_empty() => {
-            format!("index {index}, reason {reason}: {}", error.message)
+fn conflict_detail(error: &ApiError) -> String {
+    let refusal = &error.error;
+    let detail = match (refusal.index, refusal.reason) {
+        (Some(index), Some(reason)) if !refusal.message.is_empty() => {
+            format!(
+                "index {index}, reason {}: {}",
+                reason.as_str(),
+                refusal.message
+            )
         }
-        (Some(index), Some(reason)) => format!("index {index}, reason {reason}"),
+        (Some(index), Some(reason)) => format!("index {index}, reason {}", reason.as_str()),
         _ => error.to_string(),
     };
     truncate(&detail, 300)
@@ -402,16 +427,38 @@ fn next_cursor(cursor: Option<String>) -> Option<String> {
     cursor.filter(|text| !text.is_empty())
 }
 
-fn parse_rows(records: &[sdk::Record]) -> Result<Vec<Row>> {
+/// The records page of one read answer.
+fn into_records(result: ReadResult) -> Result<ReadRecordsPage> {
+    match result {
+        ReadResult::Records(page) => Ok(page),
+        ReadResult::Keys(_) => bail!("a key page answered a record read"),
+        ReadResult::Error(envelope) => Err(refusal(&envelope).into()),
+    }
+}
+
+/// The keys page of one `keys_only` read answer.
+fn into_keys(result: ReadResult) -> Result<ReadKeysPage> {
+    match result {
+        ReadResult::Keys(page) => Ok(page),
+        ReadResult::Records(_) => bail!("a record page answered a key read"),
+        ReadResult::Error(envelope) => Err(refusal(&envelope).into()),
+    }
+}
+
+/// The refusal of one failed read item as a client error.
+fn refusal(envelope: &ErrorEnvelope) -> ClientError {
+    ClientError::Api(Box::new(ApiError::item(envelope)))
+}
+
+fn parse_rows(records: &[lastdb_api::Record]) -> Result<Vec<Row>> {
     records
         .iter()
         .map(|value| {
-            let key = Key::from_sdk(&value.key).context("a record has no primary key")?;
+            let key = Key::from_reply(&value.key).context("a record has no primary key")?;
             ensure!(!value.revision.is_empty(), "a record has no revision");
             let fields = value
                 .record
-                .as_object()
-                .context("a record has no fields")?
+                .0
                 .iter()
                 .filter(|(_, value)| !value.is_null())
                 .map(|(name, value)| {
@@ -442,10 +489,27 @@ pub fn mutation(schema: &str, key: &Key, record: &Fields, revision: Option<&str>
             (field.to_string(), Value::String(value))
         })
         .collect();
-    let schema = schemas::runtime_name(schema);
-    let record = Value::Object(complete);
+    let schema = SchemaName(schemas::runtime_name(schema));
+    let record = FieldValues(complete);
     match revision {
-        Some(revision) => Mutation::replace(&schema, key.to_sdk(), record, revision),
-        None => Mutation::create(&schema, key.to_sdk(), record),
+        Some(revision) => WriteItem::Replace(WriteReplace {
+            database: None,
+            schema,
+            op: OpReplace,
+            key: key.to_input(),
+            record,
+            revision: revision.to_owned(),
+            file: FilePatch::Absent,
+            inline_file: FilePatch::Absent,
+        }),
+        None => WriteItem::Create(WriteCreate {
+            database: None,
+            schema,
+            op: OpCreate,
+            key: key.to_input(),
+            record,
+            file: None,
+            inline_file: None,
+        }),
     }
 }

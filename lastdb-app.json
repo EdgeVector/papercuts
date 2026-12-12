@@ -1,6 +1,7 @@
 {
   "app_id": "papercuts",
-  "version": "0.4.9",
+  "app_api_version": 2,
+  "version": "0.5.0",
   "skills": {
     "papercuts-file-friction": {
       "path": "skills/papercuts-file-friction/SKILL.md",
@@ -147,97 +148,10 @@
           "word"
         ]
       },
-      "field_data_classifications": {
-        "slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "title": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "symptom": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "component": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "repo": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "severity": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "kind": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "state": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "decision_ref": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "symptom_hash": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "fixed_by": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "verified_by": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "duplicate_of": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "goal_slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "tags": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "seen_count": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "after_fix_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "first_seen_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "last_seen_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "created_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "updated_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "field_keys": {
         "state": {
@@ -326,46 +240,11 @@
           "word"
         ]
       },
-      "field_data_classifications": {
-        "slug": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "sighting_id": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "seen_at": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "reporter": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "type": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "after_fix": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "text": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "ref": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "field_versions": {
         "slug": 1,
@@ -397,21 +276,10 @@
         "count": "the decimal number of papercuts in the state of a papercut count record"
       },
       "field_classifications": {},
-      "field_data_classifications": {
-        "state": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        },
-        "count": {
-          "sensitivity_level": 0,
-          "data_domain": "general"
-        }
-      },
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "field_versions": {
         "state": 1,
