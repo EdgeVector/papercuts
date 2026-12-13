@@ -291,9 +291,9 @@ dependencies = [
 
 [[package]]
 name = "lastdb_api"
-version = "2.0.3"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f739ddd0ee49333ad38c4f174a5febd0f6e524fb952beefeeafb393683fe7bde"
+checksum = "f699a25d87c5af766c84143f3aabaac02970e9fa358f4218623575bc4ed5e4a0"
 dependencies = [
  "serde",
  "serde_json",
@@ -301,9 +301,9 @@ dependencies = [
 
 [[package]]
 name = "lastdb_app_client"
-version = "2.0.3"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17ee300bc3e4b2159c94a8aaca60e4b50608c58bf90c291a0f5e1878a9e9540d"
+checksum = "acde157e0eb5c98e8c214dab10a4f441351b726f690b681d622f1a09f791b285"
 dependencies = [
  "lastdb_api",
  "serde",
@@ -345,7 +345,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "papercuts"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
