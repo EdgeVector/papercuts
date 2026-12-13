@@ -9,7 +9,7 @@
 #               the manifest's own prepare
 #               and probe steps run in the same session. It runs on two
 #               released LastDBs. The newest nightly is the gate. Stable lane
-#               advisory until a stable LastDB with app API 3 ships; re-require
+#               advisory until a stable LastDB with app API 5 ships; re-require
 #               it after that release. A stable failure does not block.
 # package       checks the release asset of the built binary on every run.
 # app-ci-rules  the app CI rules lint, an error for this repo.
@@ -24,7 +24,7 @@
 # Which LastDB (Tom, 2026-12-07): LastDB keeps the app contract and proves it on
 # every build. This app proves itself on a released LastDB, here. app-check
 # runs on the newest stable release and on the newest nightly. The nightly leg
-# is the gate. Stable lane advisory until a stable LastDB with app API 3 ships;
+# is the gate. Stable lane advisory until a stable LastDB with app API 5 ships;
 # re-require it after that release. A stable failure does not fail ci-required
 # and does not block a merge. release and asset-install are unchanged. This
 # repo does not build LastDB and has no scheduled run for LastDB changes.
@@ -93,7 +93,7 @@ jobs:
       fail-fast: false
       matrix:
         lastdb: [stable, nightly]
-    # Nightly is the gate. Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release.
+    # Nightly is the gate. Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
     continue-on-error: ${{ matrix.lastdb == 'stable' }}
     # LastDB releases only the Apple silicon build.
     runs-on: macos-15
@@ -170,7 +170,7 @@ jobs:
         if: ${{ failure() && matrix.lastdb == 'stable' }}
         shell: bash
         run: |
-          echo "::warning title=LastDB stable::Papercuts does not pass on the newest LastDB stable. Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release."
+          echo "::warning title=LastDB stable::Papercuts does not pass on the newest LastDB stable. Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release."
 
   package:
     name: package
@@ -212,7 +212,7 @@ jobs:
     steps:
       # A matrix job with continue-on-error on its stable leg reports success
       # here when only that leg fails: the nightly leg decides.
-      # Stable lane advisory until a stable LastDB with app API 3 ships; re-require it after that release.
+      # Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
       - name: Require every needed job to succeed
         env:
           GATE_RESULT: ${{ needs.gate.result }}

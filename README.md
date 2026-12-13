@@ -97,8 +97,8 @@ of the `order_by` field, then of the slug. A prefix of a read is a whole field
 value, never the start of one. `StateCount` is not a projection of `Defect`: it holds no copy of
 a `Defect` field, only the number of papercuts in each state.
 
-- Each command sends its independent reads in one `POST /v1/read` request.
-- Each change is one `POST /v1/write` request. The reply comes after the write
+- Each command sends its independent reads in one `POST /app/read` request.
+- Each change is one `POST /app/write` request. The reply comes after the write
   is on disk. A `file` writes the `Defect`, its first `Sighting` and the
   `open` count together.
   The command fails when the node does not confirm every mutation.
@@ -108,7 +108,7 @@ a `Defect` field, only the number of papercuts in each state.
   and no limit, so the node answers it on its point path.
 - `census` reads the seven `StateCount` records by key. Each write that creates
   a papercut or changes its state also replaces the two counts it moves, at the
-  revisions the command read, in the same `/v1/write` request. A concurrent
+  revisions the command read, in the same `/app/write` request. A concurrent
   command that changed a count first makes the write fail with HTTP 409, and
   the command reads again, so no count is lost.
 - The first `file` on a proven-empty app store creates the Defect, its first
@@ -156,7 +156,7 @@ The app builds no socket path and matches no error text.
 - CI (`.github/workflows/ci-required.yml`) runs format, clippy and a release
   build. The repo has no tests. Its `app-check` job runs on two released
   LastDBs. The newest nightly is the gate. Stable lane advisory until a
-  stable LastDB with app API 3 ships; re-require it after that release. A
+  stable LastDB with app API 5 ships; re-require it after that release. A
   stable failure does not block a merge. Each run starts a node with
   `lastdb dev`, installs the app, and runs `scripts/app-check.sh` as the app
   with the built `papercut` binary: file, see, list, close, census and the
@@ -177,6 +177,7 @@ The app builds no socket path and matches no error text.
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
   `lastdb app install papercuts` installs it and places the schemas. On the
   primary, the install requires node-owner approval.
+- Version 0.7.0 requires app API 5 and uses the generated Rust SDK 5.1.0.
 - Version 0.6.0 moves to app API 3: `lastdb-app.json` declares
   `app_api_version` 3 and its declared schemas carry no `owner_app_id`, and
   the app uses `lastdb_app_client` 3.0.0 and `lastdb_api` 3.0.0. It needs a

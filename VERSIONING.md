@@ -19,3 +19,7 @@ An incompatible public change increments the experimental minor version after co
 `lastdb-app.json` and `Cargo.toml`'s package version produce the release. Clap's version output derives from that package version. `Cargo.lock` repeats the root version as generated resolution metadata; it is updated with the package rather than defining an independent release. Dependency and data-format versions are independent.
 
 The canonical vendored checker runs in the existing source gate. Keep the real installed-app command operations, manifest prepare/probe path, macOS binary/package checks, accepted-main release asset and asset-install verification. Those CI operations and their cleanup must pass before publication; the source check alone does not prove compatibility or 1.0 readiness.
+
+## 0.7.0
+
+This release requires LastDB app API 5. Nodes on earlier app APIs must use the previous compatible release.

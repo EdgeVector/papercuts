@@ -1,4 +1,4 @@
-//! Keyed reads and conditional writes over `POST /v1/read` and `POST /v1/write`.
+//! Keyed reads and conditional writes over `POST /app/read` and `POST /app/write`.
 //!
 //! Every read names a key. Independent reads share one request. Every write
 //! is one list that the node commits as a unit, and the reply comes after
