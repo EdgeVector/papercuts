@@ -177,7 +177,7 @@ The app builds no socket path and matches no error text.
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
   `lastdb app install papercuts` installs it and places the schemas. On the
   primary, the install requires node-owner approval.
-- Version 0.7.0 requires app API 5 and uses the generated Rust SDK 5.1.0.
+- Version 0.7.1 requires app API 5 and uses the generated Rust SDK 5.1.1.
 - Version 0.6.0 moves to app API 3: `lastdb-app.json` declares
   `app_api_version` 3 and its declared schemas carry no `owner_app_id`, and
   the app uses `lastdb_app_client` 3.0.0 and `lastdb_api` 3.0.0. It needs a
