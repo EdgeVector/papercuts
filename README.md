@@ -156,7 +156,7 @@ The app builds no socket path and matches no error text.
 - CI (`.github/workflows/ci-required.yml`) runs format, clippy and a release
   build. The repo has no tests. Its `app-check` job runs on two released
   LastDBs. The newest nightly is the gate. Stable lane advisory until a
-  stable LastDB with app API 2 ships; re-require it after that release. A
+  stable LastDB with app API 3 ships; re-require it after that release. A
   stable failure does not block a merge. Each run starts a node with
   `lastdb dev`, installs the app, and runs `scripts/app-check.sh` as the app
   with the built `papercut` binary: file, see, list, close, census and the
@@ -177,6 +177,11 @@ The app builds no socket path and matches no error text.
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
   `lastdb app install papercuts` installs it and places the schemas. On the
   primary, the install requires node-owner approval.
+- Version 0.6.0 moves to app API 3: `lastdb-app.json` declares
+  `app_api_version` 3 and its declared schemas carry no `owner_app_id`, and
+  the app uses `lastdb_app_client` 3.0.0 and `lastdb_api` 3.0.0. It needs a
+  LastDB that serves app API version 3; an older node refuses it. Commands,
+  output, schemas and stored data do not change.
 - Version 0.5.1 moves to `lastdb_app_client` 2.0.3 and `lastdb_api` 2.0.3
   (LastDB API 65). A node on API 65 refuses a 2.0.0 client. Commands, output
   and schemas do not change.

@@ -1,7 +1,7 @@
 {
   "app_id": "papercuts",
-  "app_api_version": 2,
-  "version": "0.5.1",
+  "app_api_version": 3,
+  "version": "0.6.0",
   "skills": {
     "papercuts-file-friction": {
       "path": "skills/papercuts-file-friction/SKILL.md",
@@ -67,7 +67,6 @@
   "schemas": [
     {
       "name": "Defect",
-      "owner_app_id": "papercuts",
       "descriptive_name": "Defect",
       "purpose_statement": "One papercut: a recorded friction or defect in a tool, a check, a document or a workflow. The record is small and never grows. Its lifecycle state, severity and component are fields, and each change is one write. Recurrences are separate Sighting records. Not a knowledge document.",
       "schema_type": "Hash",
@@ -201,7 +200,6 @@
     },
     {
       "name": "Sighting",
-      "owner_app_id": "papercuts",
       "descriptive_name": "Sighting",
       "purpose_statement": "One event on one papercut: a first report, a repeat sighting, added evidence, a close or a reopen. Append-only. Records of one papercut share its slug as the hash and order by time in the range. Not a knowledge document.",
       "schema_type": "HashRange",
@@ -259,7 +257,6 @@
     },
     {
       "name": "StateCount",
-      "owner_app_id": "papercuts",
       "descriptive_name": "StateCount",
       "purpose_statement": "The number of papercuts in one lifecycle state. One record per state; the state is the key. Each write that creates a Defect or moves it to another state changes these records in the same request, at the revision it read. papercut census reads them by key. papercut recount writes the exact numbers from the Defect keys. Not a knowledge document.",
       "schema_type": "Hash",

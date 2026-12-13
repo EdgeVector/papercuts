@@ -1,7 +1,7 @@
 [package]
 autotests = false
 name = "papercuts"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.85"
 license = "Apache-2.0"
@@ -18,8 +18,8 @@ path = "src/main.rs"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
-lastdb_api = "2.0.3"
-lastdb_app_client = "=2.0.3"
+lastdb_api = "=3.0.0"
+lastdb_app_client = "=3.0.0"
 serde_json = "1"
 sha2 = "0.10"
 

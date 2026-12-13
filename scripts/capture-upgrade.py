@@ -257,7 +257,7 @@ def main():
         capture.snapshot(fresh, binary, "fresh-after-concurrent-files", [first, second, third])
 
         capture.start(upgrade)
-        # A node on app API 2 refuses the 0.4.3 manifest. That refusal is
+        # A node on app API 2 or later refuses the 0.4.3 manifest. That refusal is
         # captured and is not a gate: existing-user compatibility is not
         # required. The candidate's own fresh session above still is.
         baseline_installed = False
