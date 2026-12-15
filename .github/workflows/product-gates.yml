@@ -14,14 +14,7 @@ jobs:
     name: LastDB product gates
     uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
     with:
-      setup-command: |
-        set -euo pipefail
-        export GH_TOKEN="${GITHUB_TOKEN:?workflow token required for artifact download}"
-        mkdir -p "$RUNNER_TEMP/release"
-        gh run download "$GITHUB_RUN_ID" -n "papercut-darwin-arm64-$GITHUB_SHA" -D "$RUNNER_TEMP/release"
-        chmod +x "$RUNNER_TEMP/release/papercut-darwin-arm64"
-        test -f "$RUNNER_TEMP/release/papercut-darwin-arm64"
-        printf 'RELEASE_DIR=%s\n' "$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+      setup-command: bash ci/gates_prepare.sh
       command: bash scripts/app-check-gate.sh
       timeout-minutes: 20
       required-job-name: papercuts-lastdb-gates-required
