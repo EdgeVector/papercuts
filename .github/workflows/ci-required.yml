@@ -80,7 +80,7 @@ jobs:
     needs: [build-macos]
     permissions:
       contents: read
-      actions: read
+      actions: write
     uses: ./.github/workflows/product-gates.yml
 
   package:
