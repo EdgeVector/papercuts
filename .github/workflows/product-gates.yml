@@ -16,9 +16,11 @@ jobs:
     with:
       setup-command: |
         set -euo pipefail
+        export GH_TOKEN="${GITHUB_TOKEN:?workflow token required for artifact download}"
         mkdir -p "$RUNNER_TEMP/release"
         gh run download "$GITHUB_RUN_ID" -n "papercut-darwin-arm64-$GITHUB_SHA" -D "$RUNNER_TEMP/release"
-        test -x "$RUNNER_TEMP/release/papercut-darwin-arm64"
+        chmod +x "$RUNNER_TEMP/release/papercut-darwin-arm64"
+        test -f "$RUNNER_TEMP/release/papercut-darwin-arm64"
         printf 'RELEASE_DIR=%s\n' "$RUNNER_TEMP/release" >> "$GITHUB_ENV"
       command: bash scripts/app-check-gate.sh
       timeout-minutes: 20
