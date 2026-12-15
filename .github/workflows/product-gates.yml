@@ -1,0 +1,25 @@
+name: Papercuts product gates
+
+# Thin caller of shared LastDB dual gates (Tom, 2026-12-15).
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  lastdb-gates:
+    name: LastDB product gates
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
+    with:
+      setup-command: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/release"
+        gh run download "$GITHUB_RUN_ID" -n "papercut-darwin-arm64-$GITHUB_SHA" -D "$RUNNER_TEMP/release"
+        test -x "$RUNNER_TEMP/release/papercut-darwin-arm64"
+        printf 'RELEASE_DIR=%s\n' "$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+      command: bash scripts/app-check-gate.sh
+      timeout-minutes: 20
+      required-job-name: papercuts-lastdb-gates-required

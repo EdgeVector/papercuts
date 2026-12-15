@@ -3,14 +3,8 @@
 # gate          scripts/ci.sh on ubuntu: shell syntax, manifest shape, format,
 #               clippy, release build. The repo has no tests.
 # build-macos   the darwin-arm64 release build, kept as a workflow artifact.
-# app-check     the built binary runs as the installed app on a real node
-#               (`lastdb dev`): file, see, list, close, census and the rest,
-#               with native command and JSON capture for manual review. Then
-#               the manifest's own prepare
-#               and probe steps run in the same session. It runs on two
-#               released LastDBs. The newest nightly is the gate. Stable lane
-#               advisory until a stable LastDB with app API 5 ships; re-require
-#               it after that release. A stable failure does not block.
+# product-gates the built binary on a real `lastdb dev` node via the shared
+#               app-lastdb-gates workflow (nightly required; stable waiting).
 # package       checks the release asset of the built binary on every run.
 # app-ci-rules  the app CI rules lint, an error for this repo.
 # ci-required   the required check. It fails unless every job above passed.
@@ -21,13 +15,8 @@
 #               stable LastDB and checks that it installed the release asset,
 #               not a source build.
 #
-# Which LastDB (Tom, 2026-12-07): LastDB keeps the app contract and proves it on
-# every build. This app proves itself on a released LastDB, here. app-check
-# runs on the newest stable release and on the newest nightly. The nightly leg
-# is the gate. Stable lane advisory until a stable LastDB with app API 5 ships;
-# re-require it after that release. A stable failure does not fail ci-required
-# and does not block a merge. release and asset-install are unchanged. This
-# repo does not build LastDB and has no scheduled run for LastDB changes.
+# LastDB product gates call EdgeVector/.github app-lastdb-gates (Tom, 2026-12-15).
+# Nightly is required for merges; Homebrew stable waits when app_api_version is ahead.
 name: ci-required
 
 on:
@@ -86,91 +75,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  app-check:
-    name: app-check on LastDB ${{ matrix.lastdb }}
+  product-gates:
+    name: LastDB product gates
     needs: [build-macos]
-    strategy:
-      fail-fast: false
-      matrix:
-        lastdb: [stable, nightly]
-    # Nightly is the gate. Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
-    continue-on-error: ${{ matrix.lastdb == 'stable' }}
-    # LastDB releases only the Apple silicon build.
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: papercut-darwin-arm64-${{ github.sha }}
-          path: ${{ runner.temp }}/release
-      - name: Fetch and verify the newest LastDB ${{ matrix.lastdb }} (programs only)
-        id: lastdb
-        uses: EdgeVector/.github/lastdb-node@a8f003dbf8c78e56dfa5801ea0435be74965c5dc # main @ a8f003db
-        with:
-          channel: ${{ matrix.lastdb }}
-          start: "false"
-      - name: Put lastdb on PATH
-        env:
-          LASTDB_BIN: ${{ steps.lastdb.outputs.bin }}
-        run: echo "$LASTDB_BIN" >> "$GITHUB_PATH"
-      - name: Start a node and install the app
-        env:
-          NODE_CHANNEL: ${{ matrix.lastdb }}
-          NODE_VERSION: ${{ steps.lastdb.outputs.version }}
-          NODE_REVISION: ${{ steps.lastdb.outputs.revision }}
-        run: |
-          set -euo pipefail
-          echo "app-check: app \`$GITHUB_SHA\` on LastDB $NODE_CHANNEL \`$NODE_VERSION\` (\`$NODE_REVISION\`), a fresh \`lastdb dev\` node." >> "$GITHUB_STEP_SUMMARY"
-          lastdb dev up --json
-          lastdb dev install owner "$PWD"
-      - name: Capture ordinary commands as the installed app
-        env:
-          RELEASE_DIR: ${{ runner.temp }}/release
-          PAPERCUT_OPERATION_CAPTURE: ${{ runner.temp }}/papercuts-operations
-        run: |
-          set -euo pipefail
-          chmod +x "$RELEASE_DIR/papercut-darwin-arm64"
-          PAPERCUT_BIN="$RELEASE_DIR/papercut-darwin-arm64" \
-            lastdb dev exec --as-app papercuts owner -- bash scripts/app-check.sh
-      - name: Capture fresh filings and the pinned prior-version upgrade on owned sessions
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_DIR: ${{ runner.temp }}/release
-        run: |
-          set -euo pipefail
-          python3 scripts/capture-upgrade.py \
-            --candidate-binary "$RELEASE_DIR/papercut-darwin-arm64" \
-            --output-dir "$RUNNER_TEMP/papercuts-compatibility"
-      - name: The manifest's prepare and probe steps, as written
-        env:
-          NODE_CHANNEL: ${{ matrix.lastdb }}
-        run: |
-          set -euo pipefail
-          start="$(date +%s)"
-          lastdb dev exec --as-app papercuts owner -- bash scripts/run-manifest-steps.sh prepare probe
-          echo "Manifest prepare and probe on LastDB $NODE_CHANNEL (source build, no release asset yet): $(( $(date +%s) - start )) s." >> "$GITHUB_STEP_SUMMARY"
-      - name: Stop the node and delete its session
-        if: ${{ always() }}
-        run: lastdb dev down --delete
-      - name: Retain operation captures for manual compatibility review
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: papercuts-operations-${{ matrix.lastdb }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/papercuts-operations/
-            ${{ runner.temp }}/papercuts-compatibility/
-          retention-days: 14
-          if-no-files-found: error
-      - name: Warn when the stable lane breaks this app
-        if: ${{ failure() && matrix.lastdb == 'stable' }}
-        shell: bash
-        run: |
-          echo "::warning title=LastDB stable::Papercuts does not pass on the newest LastDB stable. Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release."
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/product-gates.yml
 
   package:
     name: package
@@ -196,36 +107,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: EdgeVector/.github/app-ci-rules@a8f003dbf8c78e56dfa5801ea0435be74965c5dc # main @ a8f003db
+      - uses: EdgeVector/.github/app-ci-rules@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
         with:
           fail-on-findings: "true"
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@a8f003dbf8c78e56dfa5801ea0435be74965c5dc # main @ a8f003db
+        uses: EdgeVector/.github/repo-layer-check@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
         with:
           fail-on-findings: "true"
 
   ci-required:
     name: ci-required
     if: ${{ always() }}
-    needs: [gate, build-macos, app-check, package, app-ci-rules]
+    needs: [gate, build-macos, product-gates, package, app-ci-rules]
     runs-on: ubuntu-24.04
     steps:
-      # A matrix job with continue-on-error on its stable leg reports success
-      # here when only that leg fails: the nightly leg decides.
-      # Stable lane advisory until a stable LastDB with app API 5 ships; re-require it after that release.
       - name: Require every needed job to succeed
         env:
           GATE_RESULT: ${{ needs.gate.result }}
           MACOS_RESULT: ${{ needs.build-macos.result }}
-          CHECK_RESULT: ${{ needs.app-check.result }}
+          PRODUCT_GATES: ${{ needs.product-gates.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           RULES_RESULT: ${{ needs.app-ci-rules.result }}
         run: |
-          test "$GATE_RESULT" = "success" || { echo "gate: $GATE_RESULT" >&2; exit 1; }
-          test "$MACOS_RESULT" = "success" || { echo "build-macos: $MACOS_RESULT" >&2; exit 1; }
-          test "$CHECK_RESULT" = "success" || { echo "app-check: $CHECK_RESULT" >&2; exit 1; }
-          test "$PACKAGE_RESULT" = "success" || { echo "package: $PACKAGE_RESULT" >&2; exit 1; }
-          test "$RULES_RESULT" = "success" || { echo "app-ci-rules: $RULES_RESULT" >&2; exit 1; }
+          set -euo pipefail
+          echo "gate=$GATE_RESULT build-macos=$MACOS_RESULT product-gates=$PRODUCT_GATES package=$PACKAGE_RESULT app-ci-rules=$RULES_RESULT"
+          test "$GATE_RESULT" = success
+          test "$MACOS_RESULT" = success
+          test "$PRODUCT_GATES" = success
+          test "$PACKAGE_RESULT" = success
+          test "$RULES_RESULT" = success
 
   release:
     name: release
@@ -261,7 +171,7 @@ jobs:
           persist-credentials: false
       - name: Fetch and verify the newest stable LastDB (programs only)
         id: lastdb
-        uses: EdgeVector/.github/lastdb-node@a8f003dbf8c78e56dfa5801ea0435be74965c5dc # main @ a8f003db
+        uses: EdgeVector/.github/lastdb-node@e22b2966208e1fda42e1cee1a8c5ddff53d5bb6b
         with:
           start: "false"
       - name: Put lastdb on PATH
