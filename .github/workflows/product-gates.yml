@@ -12,9 +12,10 @@ permissions:
 jobs:
   lastdb-gates:
     name: LastDB product gates
-    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@e3a73e828f3eeea79d84325e860e3db0327c3314
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@b9acc04996a9c340601d031d75b021cdfac51537
     with:
       setup-command: bash ci/gates_prepare.sh
       command: bash scripts/app-check-gate.sh
       timeout-minutes: 20
+      upload-captures: true
       required-job-name: papercuts-lastdb-gates-required
