@@ -3,7 +3,7 @@
 
 const { DefaultArtifactClient } = require("@actions/artifact");
 const { existsSync, readdirSync, statSync } = require("node:fs");
-const { join, relative, resolve } = require("node:path");
+const { dirname, join, resolve, sep } = require("node:path");
 
 function collectFiles(root) {
   const abs = resolve(root);
@@ -26,6 +26,18 @@ function collectFiles(root) {
   return files;
 }
 
+function commonRootFor(files) {
+  let root = dirname(files[0]);
+  for (const file of files.slice(1)) {
+    while (root !== sep && file !== root && !file.startsWith(root + sep)) {
+      const parent = dirname(root);
+      if (parent === root) throw new Error("artifact files have no common root");
+      root = parent;
+    }
+  }
+  return root;
+}
+
 async function main() {
   const name = process.argv[2];
   const roots = process.argv.slice(3);
@@ -38,15 +50,16 @@ async function main() {
     console.error("no files to upload");
     process.exit(1);
   }
-  const commonRoot = resolve(".");
+  // Captures live outside the checkout in RUNNER_TEMP.
+  const commonRoot = commonRootFor(files);
   const client = new DefaultArtifactClient();
   const response = await client.uploadArtifact(
     name,
-    files.map((file) => relative(commonRoot, file)),
+    files,
     commonRoot,
   );
-  if (!response.ok) {
-    console.error(`artifact upload failed: ${response.errorMessage ?? "unknown"}`);
+  if (!response.id) {
+    console.error("artifact upload returned no artifact ID");
     process.exit(1);
   }
 }
