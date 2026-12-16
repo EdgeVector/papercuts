@@ -1,7 +1,7 @@
 {
   "app_id": "papercuts",
-  "app_api_version": 5,
-  "version": "0.7.3",
+  "app_api_version": 6,
+  "version": "0.8.0",
   "skills": {
     "papercuts-file-friction": {
       "path": "skills/papercuts-file-friction/SKILL.md",
@@ -29,7 +29,7 @@
           "bash",
           "scripts/registry-prepare.sh"
         ],
-        "timeout_s": 600
+        "timeout_ms": 600000
       }
     ],
     "probe": [
@@ -38,7 +38,7 @@
           "./dist/papercut",
           "--version"
         ],
-        "timeout_s": 15
+        "timeout_ms": 15000
       }
     ],
     "links": [
@@ -69,218 +69,221 @@
       "name": "Defect",
       "descriptive_name": "Defect",
       "purpose_statement": "One papercut: a recorded friction or defect in a tool, a check, a document or a workflow. The record is small and never grows. Its lifecycle state, severity and component are fields, and each change is one write. Recurrences are separate Sighting records. Not a knowledge document.",
-      "schema_type": "Hash",
-      "fields": [
-        "slug",
-        "title",
-        "symptom",
-        "component",
-        "repo",
-        "severity",
-        "kind",
-        "state",
-        "decision_ref",
-        "symptom_hash",
-        "fixed_by",
-        "verified_by",
-        "duplicate_of",
-        "goal_slug",
-        "tags",
-        "seen_count",
-        "after_fix_at",
-        "first_seen_at",
-        "last_seen_at",
-        "created_at",
-        "updated_at"
-      ],
-      "field_types": {
-        "slug": "String",
-        "title": "String",
-        "symptom": "String",
-        "component": "String",
-        "repo": "String",
-        "severity": "String",
-        "kind": "String",
-        "state": "String",
-        "decision_ref": "String",
-        "symptom_hash": "String",
-        "fixed_by": "String",
-        "verified_by": "String",
-        "duplicate_of": "String",
-        "goal_slug": "String",
-        "tags": "String",
-        "seen_count": "String",
-        "after_fix_at": "String",
-        "first_seen_at": "String",
-        "last_seen_at": "String",
-        "created_at": "String",
-        "updated_at": "String"
-      },
-      "field_descriptions": {
-        "slug": "the stable slug that identifies one papercut; primary key",
-        "title": "the one-line statement of what is wrong in a papercut",
-        "symptom": "the observed symptom of a papercut, at most 2 KiB",
-        "component": "the tool, app or area a papercut belongs to",
-        "repo": "the owner/name repository a papercut belongs to, or empty",
-        "severity": "the severity of a papercut: p0 | p1 | p2 | p3",
-        "kind": "the kind of a papercut: complaint | specified-fix",
-        "state": "the lifecycle state of a papercut: open | partial | fixed | verified | wontfix | retired | duplicate",
-        "decision_ref": "the slug of the decision record that accepts a wontfix papercut",
-        "symptom_hash": "the SHA-256 of the normalized symptom of a papercut, for exact dedupe",
-        "fixed_by": "the change that fixed a papercut, for example a repository and pull request",
-        "verified_by": "the live check that verified the fix of a papercut",
-        "duplicate_of": "the slug of the papercut that a duplicate papercut repeats",
-        "goal_slug": "the slug of the repair goal a papercut is a member of, or empty",
-        "tags": "the comma-separated tag labels of a papercut",
-        "seen_count": "the decimal count of sightings of a papercut",
-        "after_fix_at": "the RFC 3339 instant of the last sighting of a papercut in state fixed, or empty",
-        "first_seen_at": "the RFC 3339 instant of the first sighting of a papercut",
-        "last_seen_at": "the RFC 3339 instant of the latest sighting of a papercut",
-        "created_at": "the RFC 3339 instant when a papercut record was created",
-        "updated_at": "the RFC 3339 instant when a papercut record was last changed"
-      },
-      "field_classifications": {
-        "title": [
-          "word"
-        ],
-        "symptom": [
-          "word"
-        ]
-      },
       "record_keys": {
         "primary": {
           "kind": "hash"
         }
       },
-      "field_keys": {
-        "state": {
-          "alternate_key": {
-            "order_by": [
-              "severity"
-            ]
-          }
+      "fields": {
+        "slug": {
+          "type": "string",
+          "description": "the stable slug that identifies one papercut; primary key",
+          "version": 1
         },
-        "symptom_hash": {
-          "alternate_key": true
+        "title": {
+          "type": "string",
+          "description": "the one-line statement of what is wrong in a papercut",
+          "classifications": [
+            "word"
+          ],
+          "version": 1
+        },
+        "symptom": {
+          "type": "string",
+          "description": "the observed symptom of a papercut, at most 2 KiB",
+          "classifications": [
+            "word"
+          ],
+          "version": 1
         },
         "component": {
-          "alternate_key": {
-            "order_by": [
-              "state"
-            ]
-          }
+          "type": "string",
+          "key": {
+            "alternate_key": {
+              "order_by": [
+                "state"
+              ]
+            }
+          },
+          "description": "the tool, app or area a papercut belongs to",
+          "version": 1
+        },
+        "repo": {
+          "type": "string",
+          "description": "the owner/name repository a papercut belongs to, or empty",
+          "version": 1
+        },
+        "severity": {
+          "type": "string",
+          "description": "the severity of a papercut: p0 | p1 | p2 | p3",
+          "version": 1
+        },
+        "kind": {
+          "type": "string",
+          "description": "the kind of a papercut: complaint | specified-fix",
+          "version": 1
+        },
+        "state": {
+          "type": "string",
+          "key": {
+            "alternate_key": {
+              "order_by": [
+                "severity"
+              ]
+            }
+          },
+          "description": "the lifecycle state of a papercut: open | partial | fixed | verified | wontfix | retired | duplicate",
+          "version": 1
+        },
+        "decision_ref": {
+          "type": "string",
+          "description": "the slug of the decision record that accepts a wontfix papercut",
+          "version": 1
+        },
+        "symptom_hash": {
+          "type": "string",
+          "key": {
+            "alternate_key": true
+          },
+          "description": "the SHA-256 of the normalized symptom of a papercut, for exact dedupe",
+          "version": 1
+        },
+        "fixed_by": {
+          "type": "string",
+          "description": "the change that fixed a papercut, for example a repository and pull request",
+          "version": 1
+        },
+        "verified_by": {
+          "type": "string",
+          "description": "the live check that verified the fix of a papercut",
+          "version": 1
+        },
+        "duplicate_of": {
+          "type": "string",
+          "description": "the slug of the papercut that a duplicate papercut repeats",
+          "version": 1
         },
         "goal_slug": {
-          "alternate_key": true
+          "type": "string",
+          "key": {
+            "alternate_key": true
+          },
+          "description": "the slug of the repair goal a papercut is a member of, or empty",
+          "version": 1
+        },
+        "tags": {
+          "type": "string",
+          "description": "the comma-separated tag labels of a papercut",
+          "version": 1
+        },
+        "seen_count": {
+          "type": "string",
+          "description": "the decimal count of sightings of a papercut",
+          "version": 1
+        },
+        "after_fix_at": {
+          "type": "string",
+          "description": "the RFC 3339 instant of the last sighting of a papercut in state fixed, or empty",
+          "version": 1
+        },
+        "first_seen_at": {
+          "type": "string",
+          "description": "the RFC 3339 instant of the first sighting of a papercut",
+          "version": 1
+        },
+        "last_seen_at": {
+          "type": "string",
+          "description": "the RFC 3339 instant of the latest sighting of a papercut",
+          "version": 1
+        },
+        "created_at": {
+          "type": "string",
+          "description": "the RFC 3339 instant when a papercut record was created",
+          "version": 1
+        },
+        "updated_at": {
+          "type": "string",
+          "description": "the RFC 3339 instant when a papercut record was last changed",
+          "version": 1
         }
-      },
-      "field_versions": {
-        "slug": 1,
-        "title": 1,
-        "symptom": 1,
-        "component": 1,
-        "repo": 1,
-        "severity": 1,
-        "kind": 1,
-        "state": 1,
-        "decision_ref": 1,
-        "symptom_hash": 1,
-        "fixed_by": 1,
-        "verified_by": 1,
-        "duplicate_of": 1,
-        "goal_slug": 1,
-        "tags": 1,
-        "seen_count": 1,
-        "after_fix_at": 1,
-        "first_seen_at": 1,
-        "last_seen_at": 1,
-        "created_at": 1,
-        "updated_at": 1
       }
     },
     {
       "name": "Sighting",
       "descriptive_name": "Sighting",
       "purpose_statement": "One event on one papercut: a first report, a repeat sighting, added evidence, a close or a reopen. Append-only. Records of one papercut share its slug as the hash and order by time in the range. Not a knowledge document.",
-      "schema_type": "HashRange",
-      "fields": [
-        "slug",
-        "sighting_id",
-        "seen_at",
-        "reporter",
-        "type",
-        "after_fix",
-        "text",
-        "ref"
-      ],
-      "field_types": {
-        "slug": "String",
-        "sighting_id": "String",
-        "seen_at": "String",
-        "reporter": "String",
-        "type": "String",
-        "after_fix": "String",
-        "text": "String",
-        "ref": "String"
-      },
-      "field_descriptions": {
-        "slug": "the slug of the papercut a sighting belongs to; hash key",
-        "sighting_id": "the range key of a sighting: <seen_at>#<reporter>#<4 hex>",
-        "seen_at": "the RFC 3339 instant of a sighting",
-        "reporter": "the agent, routine or person that reported a sighting",
-        "type": "the type of a sighting: first | sighting | evidence | close | reopen | imported",
-        "after_fix": "true when a sighting arrived while its papercut was in state fixed, else empty",
-        "text": "the free text of a sighting, at most 8 KiB",
-        "ref": "a reference for a sighting: a URL, a run id or a slug"
-      },
-      "field_classifications": {
-        "text": [
-          "word"
-        ]
-      },
       "record_keys": {
         "primary": {
           "kind": "hash_range",
-          "range_type": "String"
+          "range_type": "string"
         }
       },
-      "field_versions": {
-        "slug": 1,
-        "sighting_id": 1,
-        "seen_at": 1,
-        "reporter": 1,
-        "type": 1,
-        "after_fix": 1,
-        "text": 1,
-        "ref": 1
+      "fields": {
+        "slug": {
+          "type": "string",
+          "description": "the slug of the papercut a sighting belongs to; hash key",
+          "version": 1
+        },
+        "sighting_id": {
+          "type": "string",
+          "description": "the range key of a sighting: <seen_at>#<reporter>#<4 hex>",
+          "version": 1
+        },
+        "seen_at": {
+          "type": "string",
+          "description": "the RFC 3339 instant of a sighting",
+          "version": 1
+        },
+        "reporter": {
+          "type": "string",
+          "description": "the agent, routine or person that reported a sighting",
+          "version": 1
+        },
+        "type": {
+          "type": "string",
+          "description": "the type of a sighting: first | sighting | evidence | close | reopen | imported",
+          "version": 1
+        },
+        "after_fix": {
+          "type": "string",
+          "description": "true when a sighting arrived while its papercut was in state fixed, else empty",
+          "version": 1
+        },
+        "text": {
+          "type": "string",
+          "description": "the free text of a sighting, at most 8 KiB",
+          "classifications": [
+            "word"
+          ],
+          "version": 1
+        },
+        "ref": {
+          "type": "string",
+          "description": "a reference for a sighting: a URL, a run id or a slug",
+          "version": 1
+        }
       }
     },
     {
       "name": "StateCount",
       "descriptive_name": "StateCount",
       "purpose_statement": "The number of papercuts in one lifecycle state. One record per state; the state is the key. Each write that creates a Defect or moves it to another state changes these records in the same request, at the revision it read. papercut census reads them by key. papercut recount writes the exact numbers from the Defect keys. Not a knowledge document.",
-      "schema_type": "Hash",
-      "fields": [
-        "state",
-        "count"
-      ],
-      "field_types": {
-        "state": "String",
-        "count": "String"
-      },
-      "field_descriptions": {
-        "state": "the lifecycle state a papercut count record counts: open | partial | fixed | verified | wontfix | retired | duplicate; primary key",
-        "count": "the decimal number of papercuts in the state of a papercut count record"
-      },
-      "field_classifications": {},
       "record_keys": {
         "primary": {
           "kind": "hash"
         }
       },
-      "field_versions": {
-        "state": 1,
-        "count": 1
+      "fields": {
+        "state": {
+          "type": "string",
+          "description": "the lifecycle state a papercut count record counts: open | partial | fixed | verified | wontfix | retired | duplicate; primary key",
+          "version": 1
+        },
+        "count": {
+          "type": "string",
+          "description": "the decimal number of papercuts in the state of a papercut count record",
+          "version": 1
+        }
       }
     }
   ]

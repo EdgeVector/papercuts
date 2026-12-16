@@ -86,7 +86,7 @@ key, or a range under one hash.
 | Census | `StateCount` by `state`, one record per state |
 
 `Defect` is one schema with four fields marked as alternate keys. There is no
-projection schema and there are no key names. The declaration (`field_keys` in
+projection schema and there are no key names. The declaration (`key` on each field in
 `lastdb-app.json`) marks `state` (ordered by `severity`), `symptom_hash`,
 `component` (ordered by `state`) and `goal_slug`. A read names the field in
 `via`. LastDB computes the entries of a record from its fields in the
@@ -97,8 +97,8 @@ of the `order_by` field, then of the slug. A prefix of a read is a whole field
 value, never the start of one. `StateCount` is not a projection of `Defect`: it holds no copy of
 a `Defect` field, only the number of papercuts in each state.
 
-- Each command sends its independent reads in one `POST /app/read` request.
-- Each change is one `POST /app/write` request. The reply comes after the write
+- Each command sends its independent reads in one `POST /app/v6/read` request.
+- Each change is one `POST /app/v6/write` request. The reply comes after the write
   is on disk. A `file` writes the `Defect`, its first `Sighting` and the
   `open` count together.
   The command fails when the node does not confirm every mutation.
@@ -108,7 +108,7 @@ a `Defect` field, only the number of papercuts in each state.
   and no limit, so the node answers it on its point path.
 - `census` reads the seven `StateCount` records by key. Each write that creates
   a papercut or changes its state also replaces the two counts it moves, at the
-  revisions the command read, in the same `/app/write` request. A concurrent
+  revisions the command read, in the same `/app/v6/write` request. A concurrent
   command that changed a count first makes the write fail with HTTP 409, and
   the command reads again, so no count is lost.
 - The first `file` on a proven-empty app store creates the Defect, its first
@@ -147,7 +147,7 @@ does not declare them when it runs.
 | `PAPERCUT_REPORTER` | The reporter name of a sighting. Default `$USER`. |
 | `PAPERCUT_REQUEST_TIMEOUT_SECS` | The deadline of one request. Default 60. |
 
-The app talks to the node through the `lastdb_app_client` crate. `Cargo.toml`
+The proposed 0.8.0 release targets app API 6 with `lastdb_app_client` and `lastdb_api` 7.9.0. `Cargo.toml`
 pins its crates.io version, and `Cargo.lock` records the package checksum.
 The app builds no socket path and matches no error text.
 
@@ -156,7 +156,7 @@ The app builds no socket path and matches no error text.
 - CI (`.github/workflows/ci-required.yml`) runs format, clippy and a release
   build. The repo has no tests. Its `app-check` job runs on two released
   LastDBs. The newest nightly is the gate. Stable lane advisory until a
-  stable LastDB with app API 5 ships; re-require it after that release. A
+  stable LastDB with app API 6 ships; re-require it after that release. A
   stable failure does not block a merge. Each run starts a node with
   `lastdb dev`, installs the app, and runs `scripts/app-check.sh` as the app
   with the built `papercut` binary: file, see, list, close, census and the

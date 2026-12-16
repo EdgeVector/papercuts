@@ -2,7 +2,7 @@
 //!
 //! `StateCount` holds one record per state, and the state is its key. A write
 //! that creates a `Defect`, or moves one to another state, changes the counts
-//! of the two states in the same `/app/write` request: a `replace` at the
+//! of the two states in the same `/app/v6/write` request: a `replace` at the
 //! revision the command read. When two commands race on one count, the node
 //! refuses the later write with HTTP 409 and that command reads again, so no
 //! change is lost. `census` is then seven reads by key.

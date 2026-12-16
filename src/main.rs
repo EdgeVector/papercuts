@@ -1328,7 +1328,39 @@ fn show(store: &Store, args: ShowArgs) -> Result<u8> {
     if args.json {
         println!("{}", serde_json::to_string(&json!(row.fields))?);
     } else {
-        for field in schemas::fields(DEFECT) {
+        // JSON object keys are sorted by serde_json. Keep the established
+        // human-readable field order independently of the manifest encoding.
+        const DISPLAY_ORDER: &[&str] = &[
+            "slug",
+            "title",
+            "symptom",
+            "component",
+            "repo",
+            "severity",
+            "kind",
+            "state",
+            "decision_ref",
+            "symptom_hash",
+            "fixed_by",
+            "verified_by",
+            "duplicate_of",
+            "goal_slug",
+            "tags",
+            "seen_count",
+            "after_fix_at",
+            "first_seen_at",
+            "last_seen_at",
+            "created_at",
+            "updated_at",
+        ];
+        let mut fields = schemas::fields(DEFECT);
+        fields.sort_by_key(|field| {
+            DISPLAY_ORDER
+                .iter()
+                .position(|name| name == field)
+                .unwrap_or(usize::MAX)
+        });
+        for field in fields {
             let value = row.get(field);
             if !value.is_empty() {
                 println!("{field}: {value}");
