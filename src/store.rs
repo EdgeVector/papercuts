@@ -1,4 +1,4 @@
-//! Keyed reads and conditional writes over `POST /app/read` and `POST /app/write`.
+//! Keyed reads and conditional writes over `POST /app/v6/read` and `POST /app/v6/write`.
 //!
 //! Every read names a key. Independent reads share one request. Every write
 //! is one list that the node commits as a unit, and the reply comes after
@@ -8,11 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, ensure, Context, Result};
-use lastdb_api::write::{OpCreate, OpReplace};
 use lastdb_api::{
-    FieldValues, FilePatch, KeyInput, OnlyTrue, OrderValue, Range, RangeAll, RangeFieldPrefix,
-    ReadByKey, ReadByRange, ReadKeyList, ReadKeysPage, ReadRecordsPage, SchemaName, WriteCreate,
-    WriteReplace,
+    FieldValues, KeyInput, OrderValue, Range, RangeAll, RangeFieldPrefix, ReadByKey, ReadByRange,
+    ReadKeyList, ReadKeysPage, ReadRecordsPage, SchemaName, WriteCreate, WriteReplace,
 };
 use lastdb_app_client::{
     ApiError, CallOptions, Client, Error as ClientError, ErrorEnvelope, ReadItem, ReadRequest,
@@ -54,10 +52,9 @@ impl Key {
     }
 
     fn to_input(&self) -> KeyInput {
-        KeyInput {
-            hash: self.hash.clone(),
-            range: self.range.clone(),
-        }
+        let mut key = KeyInput::new(self.hash.clone());
+        key.range = self.range.clone();
+        key
     }
 
     fn from_reply(key: &lastdb_api::Key) -> Option<Self> {
@@ -127,35 +124,21 @@ impl Read {
         let range = match &self.filter {
             Filter::Key(key) => {
                 debug_assert!(self.via.is_none() && cursor.is_none() && !keys_only);
-                return ReadItem::ByKey(ReadByKey {
-                    database: None,
-                    schema,
-                    key: key.to_input(),
-                    via: None,
-                    limit: None,
-                    cursor: None,
-                    keys_only: None,
-                    file: None,
-                    file_dir: None,
-                });
+                return ReadItem::ByKey(ReadByKey::new(schema, key.to_input()));
             }
-            Filter::Hash(hash) => Range::All(RangeAll { hash: hash.clone() }),
-            Filter::FirstPart(hash, value) => Range::FieldPrefix(RangeFieldPrefix {
-                hash: Some(hash.clone()),
-                prefix: vec![OrderValue::String(value.clone())],
-            }),
+            Filter::Hash(hash) => Range::All(RangeAll::new(hash.clone())),
+            Filter::FirstPart(hash, value) => {
+                let mut part = RangeFieldPrefix::new(vec![OrderValue::String(value.clone())]);
+                part.hash = Some(hash.clone());
+                Range::FieldPrefix(part)
+            }
         };
-        ReadItem::ByRange(ReadByRange {
-            database: None,
-            schema,
-            range,
-            via: self.via.map(str::to_owned),
-            limit: Some(limit),
-            cursor: cursor.map(str::to_owned),
-            keys_only: keys_only.then_some(true),
-            file: None,
-            file_dir: None,
-        })
+        let mut read = ReadByRange::new(schema, range);
+        read.via = self.via.map(str::to_owned);
+        read.limit = Some(limit);
+        read.cursor = cursor.map(str::to_owned);
+        read.keys_only = keys_only.then_some(true);
+        ReadItem::ByRange(read)
     }
 }
 
@@ -209,9 +192,7 @@ impl Store {
     /// answered inside HTTP 200, so the list is sent again here. Any other
     /// failed read is an error.
     fn batch(&self, reads: &[ReadItem]) -> Result<Vec<ReadResult>> {
-        let request = ReadRequest {
-            reads: reads.to_vec(),
-        };
+        let request = ReadRequest::new(reads.to_vec());
         let options = read_options();
         let mut attempt = 0u32;
         let results = loop {
@@ -256,13 +237,9 @@ impl Store {
         let reads: Vec<ReadItem> = schema_names
             .iter()
             .map(|schema| {
-                ReadItem::KeyList(ReadKeyList {
-                    database: None,
-                    schema: SchemaName(schemas::runtime_name(schema)),
-                    keys_only: OnlyTrue,
-                    limit: Some(1),
-                    cursor: None,
-                })
+                let mut list = ReadKeyList::new(SchemaName(schemas::runtime_name(schema)));
+                list.limit = Some(1);
+                ReadItem::KeyList(list)
             })
             .collect();
         let answers = self.batch(&reads)?;
@@ -380,10 +357,13 @@ impl Store {
         ensure!(count > 0, "a write holds at least one mutation");
         let result = self
             .client
-            .write(&WriteRequest { mutations }, &CallOptions::NONE);
+            .write(&WriteRequest::new(mutations), &CallOptions::NONE);
         match result {
             Err(error) => {
-                if let Some(api) = error.api().filter(|api| api.is_conflict()) {
+                if let Some(api) = error
+                    .api()
+                    .filter(|api| api.is_conflict() || api.is_cas_conflict())
+                {
                     return Ok(WriteOutcome::Conflict(conflict_detail(api)));
                 }
                 Err(error)
@@ -401,6 +381,7 @@ impl Store {
             Ok(WriteReply::Pending(_)) => {
                 bail!("LastDB did not confirm the write: the node kept it as a proposal")
             }
+            Ok(_) => bail!("LastDB returned an unknown write result"),
         }
     }
 }
@@ -433,6 +414,7 @@ fn into_records(result: ReadResult) -> Result<ReadRecordsPage> {
         ReadResult::Records(page) => Ok(page),
         ReadResult::Keys(_) => bail!("a key page answered a record read"),
         ReadResult::Error(envelope) => Err(refusal(&envelope).into()),
+        _ => bail!("LastDB returned an unknown read result"),
     }
 }
 
@@ -442,6 +424,7 @@ fn into_keys(result: ReadResult) -> Result<ReadKeysPage> {
         ReadResult::Keys(page) => Ok(page),
         ReadResult::Records(_) => bail!("a record page answered a key read"),
         ReadResult::Error(envelope) => Err(refusal(&envelope).into()),
+        _ => bail!("LastDB returned an unknown read result"),
     }
 }
 
@@ -492,24 +475,12 @@ pub fn mutation(schema: &str, key: &Key, record: &Fields, revision: Option<&str>
     let schema = SchemaName(schemas::runtime_name(schema));
     let record = FieldValues(complete);
     match revision {
-        Some(revision) => WriteItem::Replace(WriteReplace {
-            database: None,
+        Some(revision) => WriteItem::Replace(WriteReplace::new(
             schema,
-            op: OpReplace,
-            key: key.to_input(),
+            key.to_input(),
             record,
-            revision: revision.to_owned(),
-            file: FilePatch::Absent,
-            inline_file: FilePatch::Absent,
-        }),
-        None => WriteItem::Create(WriteCreate {
-            database: None,
-            schema,
-            op: OpCreate,
-            key: key.to_input(),
-            record,
-            file: None,
-            inline_file: None,
-        }),
+            revision.to_owned(),
+        )),
+        None => WriteItem::Create(WriteCreate::new(schema, key.to_input(), record)),
     }
 }

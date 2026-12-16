@@ -23,27 +23,30 @@ if [ "$lock_version" != "$want_version" ]; then
   exit 1
 fi
 jq -e --arg version "$want_version" '
-  .app_id == "papercuts" and .version == $version
+  def marks: .fields | map_values(select(has("key")) | .key);
+  .app_api_version == 6
+  and (.schemas | all(has("field_keys") == false and (.fields | type == "object" and length > 0
+        and all(.type != null and (.description | type == "string")))))
+  and .app_id == "papercuts" and .version == $version
   and .dependencies == {}
   and (.schemas | map(.name) == ["Defect", "Sighting", "StateCount"])
-  and (.schemas | all(. as $s | ($s.fields | all(. as $f | $s.field_types[$f] != null and $s.field_descriptions[$f] != null))))
   and (.schemas[0].record_keys == {"primary": {"kind": "hash"}})
-  and (.schemas[1].record_keys == {"primary": {"kind": "hash_range", "range_type": "String"}})
+  and (.schemas[1].record_keys == {"primary": {"kind": "hash_range", "range_type": "string"}})
   and (.schemas[2].record_keys == {"primary": {"kind": "hash"}})
-  and (.schemas[0].field_keys == {
+  and (.schemas[0] | marks == {
         "state": {"alternate_key": {"order_by": ["severity"]}},
         "symptom_hash": {"alternate_key": true},
         "component": {"alternate_key": {"order_by": ["state"]}},
         "goal_slug": {"alternate_key": true}})
-  and (.schemas[1:] | all(has("field_keys") | not))
+  and (.schemas[1:] | all(marks == {}))
   and (.install.links == [{"source": "dist/papercut", "command": "papercut"}])
-  and ([.install.prepare[], .install.probe[], .install.post_install[]] | all(.timeout_s >= 1 and .timeout_s <= 600))
+  and ([.install.prepare[], .install.probe[], .install.post_install[]] | all((.timeout_ms | type == "number" and . == floor and . >= 1000 and . <= 600000)))
   and (.install.probe | map(.argv) == [["./dist/papercut", "--version"]])
   and (.access.read == ["papercuts/Defect", "papercuts/Sighting", "papercuts/StateCount"])
   and (.access.write == ["papercuts/Defect", "papercuts/Sighting", "papercuts/StateCount"])
   and (.access.extensions == [])
 ' lastdb-app.json >/dev/null || {
-  echo "lastdb-app.json: wrong app, version, schema list, record_keys.primary, dependencies that are not an empty map, the marked fields of Defect, access, probe, an untyped field, or a step timeout outside 1..600 seconds" >&2
+  echo "lastdb-app.json: wrong app, version, schema list, record_keys.primary, dependencies that are not an empty map, the marked fields of Defect, access, probe, an untyped field, or a step timeout outside 1000..600000 milliseconds" >&2
   exit 1
 }
 

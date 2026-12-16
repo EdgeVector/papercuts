@@ -23,3 +23,9 @@ The canonical vendored checker runs in the existing source gate. Keep the real i
 ## 0.7.0
 
 This release requires LastDB app API 5. Nodes on earlier app APIs must use the previous compatible release.
+
+## 0.8.0 (proposed)
+
+This experimental minor release requires LastDB app API 6 and pins both `lastdb_app_client` and `lastdb_api` to 7.9.0. Keep 0.7.3 on nodes that serve app API 5.
+
+The manifest groups type and key information under each field. The Defect, Sighting and StateCount schemas keep the same primary keys and alternate key order. Writes still apply the record and its count changes together. The historical 0.4.3 upgrade capture still needs a compatible node for its original binary before the candidate can run on an upgraded node.

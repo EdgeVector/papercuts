@@ -18,7 +18,7 @@
 //! | census | `StateCount` by `state`, seven reads by key |
 //!
 //! `Defect` is one schema with four fields marked as alternate keys
-//! (`field_keys` in the declaration): `state`, `symptom_hash`, `component`
+//! (`key` on the field): `state`, `symptom_hash`, `component`
 //! and `goal_slug`. It has no projection schema and no key names: a read
 //! names the field in `via`. LastDB computes each record's entries from the
 //! record in the transaction of the write, so the app sends the primary key
@@ -82,12 +82,12 @@ pub fn runtime_name(name: &str) -> String {
     format!("{APP_ID}/{name}")
 }
 
-/// The declared fields of one schema, in declaration order.
+/// The declared fields of one schema.
 pub fn fields(name: &str) -> Vec<&'static str> {
     declarations()
         .iter()
         .find(|schema| schema["name"] == name)
-        .and_then(|schema| schema["fields"].as_array())
-        .map(|fields| fields.iter().filter_map(Value::as_str).collect())
+        .and_then(|schema| schema["fields"].as_object())
+        .map(|fields| fields.keys().map(String::as_str).collect())
         .unwrap_or_default()
 }
