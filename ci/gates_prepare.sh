@@ -63,6 +63,8 @@ build_release() {
   repo_root="$(cd "$(dirname "$0")/.." && pwd)"
   (cd "$repo_root" && cargo build --locked --release)
   cp "$repo_root/target/release/papercut" "$dest/papercut-darwin-arm64"
+  # Match build-macos for standalone runs. Never regenerate a downloaded checksum.
+  (cd "$dest" && shasum -a 256 papercut-darwin-arm64 > SHA256SUMS)
 }
 
 # Names of artifacts on this run. build-macos uploads the darwin binary;
