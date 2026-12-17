@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Place papercut-darwin-arm64 for app-lastdb-gates (RELEASE_DIR).
 # ci-required uploads papercut-darwin-arm64-$GITHUB_SHA from build-macos; download it.
-# A direct workflow_dispatch has no build job. Build the same binary when this
-# run has no such artifact. The download path is unchanged when the artifact exists.
+# A direct workflow_dispatch has no build job. List this run's artifact names and
+# build the same binary when that name is absent. A download failure still fails.
 # Expects GITHUB_TOKEN/GH_TOKEN from the shared workflow step environment.
 set -euo pipefail
 
@@ -65,19 +65,28 @@ build_release() {
   cp "$repo_root/target/release/papercut" "$dest/papercut-darwin-arm64"
 }
 
-download_log="$(mktemp)"
-trap 'rm -f "$download_log"' EXIT
-
-if gh run download "$GITHUB_RUN_ID" -n "$artifact" -D "$dest" >"$download_log" 2>&1; then
-  cat "$download_log"
-else
-  if grep -Fq "no valid artifacts found to download" "$download_log"; then
-    echo "gates_prepare: run ${GITHUB_RUN_ID} has no ${artifact}; building the release binary"
-    build_release
-  else
-    cat "$download_log" >&2
-    exit 1
+# Names of artifacts on this run. build-macos uploads the darwin binary;
+# a direct workflow_dispatch has an empty list. A listing failure stops here.
+artifact_names="$(
+  gh api --paginate \
+    "/repos/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID:?}/artifacts" \
+    --jq '.artifacts[].name'
+)"
+has_artifact=0
+while IFS= read -r name; do
+  if [ "$name" = "$artifact" ]; then
+    has_artifact=1
+    break
   fi
+done <<EOF
+${artifact_names}
+EOF
+
+if [ "$has_artifact" -eq 1 ]; then
+  gh run download "$GITHUB_RUN_ID" -n "$artifact" -D "$dest"
+else
+  echo "gates_prepare: run ${GITHUB_RUN_ID} has no ${artifact}; building the release binary"
+  build_release
 fi
 
 chmod +x "$dest/papercut-darwin-arm64"
