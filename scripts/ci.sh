@@ -13,6 +13,7 @@ bash -n scripts/registry-prepare.sh
 bash -n scripts/app-check.sh
 bash -n scripts/release-asset.sh
 bash -n scripts/run-manifest-steps.sh
+bash -n ci/gates_prepare.sh
 python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("scripts/capture-upgrade.py").read_text())'
 
 echo "== manifest =="
