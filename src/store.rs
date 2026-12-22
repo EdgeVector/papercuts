@@ -149,6 +149,8 @@ pub struct Row {
     pub key: Key,
     pub fields: Fields,
     pub revision: String,
+    // Retain new fields in their wire types, independently of the CLI's text view.
+    extra: serde_json::Map<String, Value>,
 }
 
 impl Row {
@@ -280,7 +282,7 @@ impl Store {
                 let target = &mut out[*index];
                 let page = into_records(response.clone())?;
                 let more = next_cursor(page.next_cursor);
-                let mut parsed = parse_rows(&page.records)?;
+                let mut parsed = parse_rows(reads[*index].schema, &page.records)?;
                 let room = cap.saturating_sub(target.rows.len());
                 if parsed.len() > room {
                     parsed.truncate(room);
@@ -433,7 +435,8 @@ fn refusal(envelope: &ErrorEnvelope) -> ClientError {
     ClientError::Api(Box::new(ApiError::item(envelope)))
 }
 
-fn parse_rows(records: &[lastdb_api::Record]) -> Result<Vec<Row>> {
+fn parse_rows(schema: &str, records: &[lastdb_api::Record]) -> Result<Vec<Row>> {
+    let known = schemas::fields(schema);
     records
         .iter()
         .map(|value| {
@@ -451,7 +454,15 @@ fn parse_rows(records: &[lastdb_api::Record]) -> Result<Vec<Row>> {
                     (name.clone(), text)
                 })
                 .collect();
+            let extra = value
+                .record
+                .0
+                .iter()
+                .filter(|(name, _)| !known.contains(&name.as_str()))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
             Ok(Row {
+                extra,
                 key,
                 fields,
                 revision: value.revision.clone(),
@@ -460,26 +471,23 @@ fn parse_rows(records: &[lastdb_api::Record]) -> Result<Vec<Row>> {
         .collect()
 }
 
-/// One mutation of an app API write. `revision` is `None` for a create (no
-/// record holds the key) and the read revision for a replace. It carries the
-/// primary key and the complete record. LastDB computes the entries of the
-/// marked fields from the record, so a mutation holds no alternate address.
-pub fn mutation(schema: &str, key: &Key, record: &Fields, revision: Option<&str>) -> Mutation {
-    let complete: serde_json::Map<String, Value> = schemas::fields(schema)
-        .into_iter()
-        .map(|field| {
-            let value = record.get(field).cloned().unwrap_or_default();
-            (field.to_string(), Value::String(value))
-        })
-        .collect();
+/// The app owns its declared string fields. A replacement also carries through
+/// any other fields and the revision from the same read. Keep it in the same
+/// atomic write as the related sighting and counts.
+pub fn mutation(schema: &str, key: &Key, record: &Fields, prior: Option<&Row>) -> Mutation {
+    let mut complete = prior.map(|row| row.extra.clone()).unwrap_or_default();
+    for field in schemas::fields(schema) {
+        let value = record.get(field).cloned().unwrap_or_default();
+        complete.insert(field.to_string(), Value::String(value));
+    }
     let schema = SchemaName(schemas::runtime_name(schema));
     let record = FieldValues(complete);
-    match revision {
-        Some(revision) => WriteItem::Replace(WriteReplace::new(
+    match prior {
+        Some(row) => WriteItem::Replace(WriteReplace::new(
             schema,
             key.to_input(),
             record,
-            revision.to_owned(),
+            row.revision.clone(),
         )),
         None => WriteItem::Create(WriteCreate::new(schema, key.to_input(), record)),
     }
