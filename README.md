@@ -15,9 +15,6 @@ workaround.
 The model is a small `Defect` record plus an append-only `Sighting` list, and
 one `StateCount` record per state. The command is `papercut`. The app depends on the LastDB daemon and nothing else.
 
-Designs (in the brain): `design-papercut-defect-app-20261012`, amended by
-section 6 of `design-dev-loop-one-owner-goal-papercut-20261116`.
-
 ## The one command an agent needs
 
 ```bash

@@ -15,7 +15,7 @@
 #               stable LastDB and checks that it installed the release asset,
 #               not a source build.
 #
-# LastDB product gates call EdgeVector/.github app-lastdb-gates (Tom, 2026-12-15).
+# LastDB product gates call EdgeVector/.github app-lastdb-gates.
 # Nightly is required for merges; Homebrew stable waits when app_api_version is ahead.
 name: ci-required
 
