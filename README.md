@@ -210,11 +210,3 @@ The app builds no socket path and matches no error text.
 
 A trial uses a node on synthetic data with `LASTDB_CLOUD_ENV=dev`. It never uses a
 copy of the primary.
-
-## Contributing
-
-Open issues and pull requests in this repository. LastDB's
-[contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)
-and [code of conduct](https://github.com/EdgeVector/lastdb/blob/main/CODE_OF_CONDUCT.md)
-apply here too. Ask questions in
-[LastDB Discussions](https://github.com/EdgeVector/lastdb/discussions).
