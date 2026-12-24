@@ -16,7 +16,13 @@
   "metadata": {
     "display_name": "Papercuts",
     "description": "Papercuts over LastDB: a small Defect record plus an append-only Sighting list. The command is papercut.",
-    "homepage_url": "https://github.com/EdgeVector/papercuts"
+    "homepage_url": "https://github.com/EdgeVector/papercuts",
+    "category": "developer-tools",
+    "tags": [
+      "bugs",
+      "defects",
+      "tracking"
+    ]
   },
   "run": {
     "runtime": "command",
