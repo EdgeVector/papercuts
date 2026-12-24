@@ -1,7 +1,7 @@
 {
   "app_id": "papercuts",
   "app_api_version": 6,
-  "version": "0.8.0",
+  "version": "0.8.1",
   "skills": {
     "papercuts-file-friction": {
       "path": "skills/papercuts-file-friction/SKILL.md",

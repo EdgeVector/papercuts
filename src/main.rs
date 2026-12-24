@@ -371,10 +371,13 @@ fn pause_before_retry(attempt: usize) {
     std::thread::sleep(Duration::from_millis(base + spread));
 }
 
-fn defect_mutation(fields: &Fields, revision: Option<&str>) -> Result<Mutation> {
+fn defect_mutation(fields: &Fields, prior: Option<&Row>) -> Result<Mutation> {
     model::check_defect_keys(fields)?;
     let slug = fields.get("slug").map_or("", String::as_str);
-    Ok(store::mutation(DEFECT, &Key::hash(slug), fields, revision))
+    if let Some(row) = prior {
+        ensure!(row.key.hash == slug, "a defect edit cannot change its key");
+    }
+    Ok(store::mutation(DEFECT, &Key::hash(slug), fields, prior))
 }
 
 struct NewSighting<'a> {
@@ -513,7 +516,7 @@ fn sight(
         input.sighting_type
     };
     let mut mutations = vec![
-        defect_mutation(&fields, Some(row.revision.as_str()))?,
+        defect_mutation(&fields, Some(&row))?,
         sighting_mutation(&NewSighting {
             slug: &slug,
             seen_at: &seen_at,
@@ -889,7 +892,7 @@ fn close(store: &Store, args: CloseArgs) -> Result<u8> {
         }
 
         let mut mutations = vec![
-            defect_mutation(&fields, Some(row.revision.as_str()))?,
+            defect_mutation(&fields, Some(&row))?,
             sighting_mutation(&NewSighting {
                 slug: &args.slug,
                 seen_at: &seen_at,
@@ -1006,7 +1009,7 @@ fn set(store: &Store, args: SetArgs) -> Result<u8> {
             text.push_str(&note);
         }
         let mut mutations = vec![
-            defect_mutation(&fields, Some(row.revision.as_str()))?,
+            defect_mutation(&fields, Some(&row))?,
             sighting_mutation(&NewSighting {
                 slug: &args.slug,
                 seen_at: &seen_at,

@@ -16,7 +16,7 @@
 
 use crate::model::STATES;
 use crate::schemas::STATE_COUNT;
-use crate::store::{self, Fields, Key, Mutation, Read, Rows};
+use crate::store::{self, Fields, Key, Mutation, Read, Row, Rows};
 use anyhow::{bail, ensure, Result};
 
 pub const RECOUNT_HINT: &str =
@@ -26,7 +26,7 @@ pub const RECOUNT_HINT: &str =
 struct Held {
     /// `None` when the record does not hold a decimal number.
     count: Option<u64>,
-    revision: String,
+    row: Row,
 }
 
 /// The count records of every state, at the revisions one read returned.
@@ -83,7 +83,7 @@ impl Counts {
             );
             held.push(Some(Held {
                 count: row.get("count").parse::<u64>().ok(),
-                revision: row.revision,
+                row,
             }));
         }
         Ok(Self { held })
@@ -181,7 +181,7 @@ impl Counts {
             STATE_COUNT,
             &Key::hash(state),
             &record(state, count),
-            Some(held.revision.as_str()),
+            Some(&held.row),
         ))
     }
 
@@ -205,7 +205,7 @@ impl Counts {
                     STATE_COUNT,
                     &Key::hash(*state),
                     &record(state, *total),
-                    held.as_ref().map(|held| held.revision.as_str()),
+                    held.as_ref().map(|held| &held.row),
                 )
             })
             .collect())
