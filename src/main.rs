@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, ensure, Context, Result};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
 use crate::counts::Counts;
@@ -202,6 +202,14 @@ struct SetArgs {
     json: bool,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum ListSort {
+    /// Newest sighting first.
+    LastSeen,
+    /// Most sightings first.
+    SeenCount,
+}
+
 #[derive(Args)]
 struct ListArgs {
     /// The default is open. With --goal the default is every state.
@@ -217,6 +225,15 @@ struct ListArgs {
     /// Only fixed papercuts that were seen again after the fix.
     #[arg(long, conflicts_with = "state")]
     after_fix: bool,
+    /// Only papercuts of this owner/name repository.
+    #[arg(long)]
+    repo: Option<String>,
+    /// Only papercuts last seen before this UTC date, YYYY-MM-DD.
+    #[arg(long)]
+    seen_before: Option<chrono::NaiveDate>,
+    /// The default order is severity, then slug.
+    #[arg(long)]
+    sort: Option<ListSort>,
     #[arg(long, default_value_t = 100)]
     limit: usize,
     #[arg(long)]
@@ -1127,11 +1144,11 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
         }
     };
     // A client-side filter must see the whole key, not its first `--limit`.
-    let cap = if args.after_fix {
-        FULL_READ_CAP
-    } else {
-        args.limit
-    };
+    let repo = args.repo.as_deref().map(str::trim);
+    let seen_before = args.seen_before.map(|date| date.to_string());
+    let whole_key =
+        args.after_fix || repo.is_some() || seen_before.is_some() || args.sort.is_some();
+    let cap = if whole_key { FULL_READ_CAP } else { args.limit };
     let found = store.read_all(&reads, cap)?;
     let mut truncated = found.iter().any(|rows| rows.truncated);
     let mut rows: Vec<Row> = found
@@ -1144,15 +1161,30 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
             let severity_ok =
                 severities.is_empty() || severities.iter().any(|s| s == row.get("severity"));
             let after_fix_ok = !args.after_fix || !row.get("after_fix_at").is_empty();
-            state_ok && severity_ok && after_fix_ok
+            let repo_ok = repo.is_none_or(|repo| row.get("repo") == repo);
+            // A time starts with its date, so the text order is the time order.
+            let age_ok = seen_before
+                .as_deref()
+                .is_none_or(|date| row.get("last_seen_at") < date);
+            state_ok && severity_ok && after_fix_ok && repo_ok && age_ok
         })
         .collect();
+    // Stable sorts: ties keep the order of the key.
+    match args.sort {
+        Some(ListSort::LastSeen) => {
+            rows.sort_by(|a, b| b.get("last_seen_at").cmp(a.get("last_seen_at")))
+        }
+        Some(ListSort::SeenCount) => rows.sort_by_key(|row| {
+            std::cmp::Reverse(row.get("seen_count").parse::<u64>().unwrap_or(0))
+        }),
+        None => {}
+    }
     if rows.len() > args.limit {
         rows.truncate(args.limit);
         truncated = true;
     }
     // A list never ships a symptom.
-    const COLUMNS: [&str; 9] = [
+    const COLUMNS: [&str; 11] = [
         "slug",
         "state",
         "severity",
@@ -1162,6 +1194,8 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
         "goal_slug",
         "after_fix_at",
         "title",
+        "repo",
+        "first_seen_at",
     ];
     if args.json {
         let items: Vec<Value> = rows
