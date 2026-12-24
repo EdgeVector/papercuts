@@ -27,12 +27,17 @@ The tool decides whether the papercut is new. The caller does not.
 |---|---|---|
 | no match | Creates the papercut. Prints `new: <slug> state=open`. | 0 |
 | `open`, `partial` | Records a Sighting. Prints `known: <slug> state=open`. | 0 |
-| `fixed` | Records a Sighting marked `after_fix`. State stays `fixed`. | 0 |
+| `fixed` | Records a Sighting marked `after_fix`. State stays `fixed`. Prints `known:`, then an `after-fix:` line. | 0 |
 | `verified` | Records a Sighting. State becomes `open`. Prints `regression:`. | 0 |
 | `wontfix` | Records a Sighting. Prints `accepted by <decision_ref>, no action`. State stays. | 0 |
 | `retired` | Records a Sighting. State becomes `open`. Prints `reopened:`. | 0 |
 | `duplicate` | Records the Sighting on the papercut it repeats. | 0 |
 | no match, but similar papercuts in the component | Writes nothing. Lists the candidates. | 3 |
+
+Under the first line, a match prints `  matched: component=<c> title=<t>`, the
+papercut that took the sighting. `file` also warns on stderr when that component
+is not the one you gave. With `--json` there is one object, which holds
+`component`, `title` and `after_fix`.
 
 A match is exact: the SHA-256 of the symptom after lowercase and with
 punctuation and spacing removed. After exit 3, run `papercut see <slug>` for the
@@ -56,7 +61,7 @@ same problem, or repeat the command with `--new` for a different one.
 | `papercut see <slug>` | Record a sighting or evidence on a known papercut. |
 | `papercut close <slug> --state <s> --evidence "..."` | `fixed`, `verified`, `wontfix`, `retired` or `duplicate`. |
 | `papercut set <slug>` | Change severity, component, title, repo, kind, tags or goal. `--state open` or `partial`. |
-| `papercut list` | By state (default `open`), `--severity p0,p1`, `--component`, or `--goal`. Never prints a symptom. |
+| `papercut list` | By state (default `open`), `--severity p0,p1`, `--component`, or `--goal`. Filter with `--repo <owner/name>`, `--seen-before YYYY-MM-DD` (last seen before that UTC date) or `--after-fix` (`fixed` papercuts seen again after the fix). `--sort last-seen` or `seen-count`. `--json` also gives `repo` and `first_seen_at`. Never prints a symptom. |
 | `papercut census` | The count in each state. Seven reads by key of the `StateCount` records. |
 | `papercut recount` | Writes the exact count of each state from the `Defect` keys. Safe to repeat. |
 | `papercut sightings <slug>` | The sightings of one papercut, oldest first. |
@@ -144,9 +149,9 @@ does not declare them when it runs.
 | `PAPERCUT_REPORTER` | The reporter name of a sighting. Default `$USER`. |
 | `PAPERCUT_REQUEST_TIMEOUT_SECS` | The deadline of one request. Default 60. |
 
-The proposed 0.8.0 release targets app API 6 with `lastdb_app_client` and `lastdb_api` 7.9.0. `Cargo.toml`
-pins its crates.io version, and `Cargo.lock` records the package checksum.
-The app builds no socket path and matches no error text.
+This release needs a LastDB that serves app API 6. `Cargo.toml` pins the
+crates.io version of `lastdb_app_client`, and `Cargo.lock` records the package
+checksum. The app builds no socket path and matches no error text.
 
 ## Build, release and install
 
@@ -174,35 +179,6 @@ The app builds no socket path and matches no error text.
 - `lastdb app publish --manifest lastdb-app.json` lists a commit in the registry.
   `lastdb app install papercuts` installs it and places the schemas. On the
   primary, the install requires node-owner approval.
-- Version 0.7.3 requires app API 5 and uses the generated Rust SDK 5.1.3.
-- Version 0.6.0 moves to app API 3: `lastdb-app.json` declares
-  `app_api_version` 3 and its declared schemas carry no `owner_app_id`, and
-  the app uses `lastdb_app_client` 3.0.0 and `lastdb_api` 3.0.0. It needs a
-  LastDB that serves app API version 3; an older node refuses it. Commands,
-  output, schemas and stored data do not change.
-- Version 0.5.1 moves to `lastdb_app_client` 2.0.3 and `lastdb_api` 2.0.3
-  (LastDB API 65). A node on API 65 refuses a 2.0.0 client. Commands, output
-  and schemas do not change.
-- Version 0.5.0 moves to the strict LastDB API contract: `lastdb-app.json`
-  declares `app_api_version` 2 and no `field_data_classifications`, and the
-  app uses `lastdb_app_client` 2.0.0, whose requests, replies and errors are
-  the `lastdb_api` 2.0.0 contract types (LastDB API 62). It needs a LastDB
-  that serves app API version 2; an older node refuses it. Commands, output
-  and schemas do not change.
-- Version 0.4.1 keeps every command and output of 0.4.0 and replaces the
-  app's own HTTP client with `lastdb_app_client`. A developer socket is now
-  named by `LASTDB_SOCKET_PATH` alone.
-- Version 0.4.0 moved `Defect` from four named keys, whose values the app
-  sent, to four marked fields. Its declaration removes the named keys and
-  marks the fields in one update. On a database that holds `Defect` records
-  the install changes no record: LastDB deletes the old entries and fills the
-  four keys from the records. On a new database the install places the schema
-  with its marks and there is nothing to fill.
-- The node must be a LastDB build that has marked fields and a key change on a
-  schema with records (EdgeVector/lastdb #2057, #2058 and #2059: `main` at
-  `0a8aec396` or later). The manifest has no field for a minimum LastDB build.
-  This version does not work on an older build, so install it only on such a
-  build.
 - The install probe runs `papercut --version` only. A restricted probe has the
   app socket and no app id, so it cannot call the app API. `papercut ping`
   is for a developer on the owner socket, or for the app after the launcher

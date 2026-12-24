@@ -29,3 +29,7 @@ This release requires LastDB app API 5. Nodes on earlier app APIs must use the p
 This experimental minor release requires LastDB app API 6 and pins both `lastdb_app_client` and `lastdb_api` to 7.9.0. Keep 0.7.3 on nodes that serve app API 5.
 
 The manifest groups type and key information under each field. The Defect, Sighting and StateCount schemas keep the same primary keys and alternate key order. Writes still apply the record and its count changes together. The historical 0.4.3 upgrade capture still needs a compatible node for its original binary before the candidate can run on an upgraded node.
+
+## 0.8.2 (proposed)
+
+Compatible additions. `list` takes `--after-fix`, `--repo`, `--seen-before` and `--sort`, and its JSON items also carry `repo` and `first_seen_at`. A `file` or `see` that matches a papercut adds `component` and `title` to its JSON; its text output keeps the first line and adds a `matched:` line, and an `after-fix:` line when the papercut is `fixed`. The seven-column `list` TSV does not change. `close --state fixed` now clears the after-fix time of an earlier fix, as the other closing states already did. Schemas, keys and the app API 6 dependency pair are unchanged.

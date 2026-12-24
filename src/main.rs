@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, ensure, Context, Result};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
 use crate::counts::Counts;
@@ -31,6 +31,9 @@ use crate::store::{Fields, Filter, Key, Mutation, Read, Row, Rows, Store, WriteO
 const WRITE_ATTEMPTS: usize = 8;
 /// The similarity check reads at most this many papercuts per state.
 const SIMILAR_CAP: usize = 200;
+/// A `list` that filters or sorts on the client reads the whole key, to at
+/// most this many papercuts per read.
+const FULL_READ_CAP: usize = 50_000;
 /// Exit status when `file` finds similar papercuts and writes nothing.
 const EXIT_SIMILAR: u8 = 3;
 
@@ -199,6 +202,14 @@ struct SetArgs {
     json: bool,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum ListSort {
+    /// Newest sighting first.
+    LastSeen,
+    /// Most sightings first.
+    SeenCount,
+}
+
 #[derive(Args)]
 struct ListArgs {
     /// The default is open. With --goal the default is every state.
@@ -211,6 +222,18 @@ struct ListArgs {
     component: Option<String>,
     #[arg(long)]
     goal: Option<String>,
+    /// Only fixed papercuts that were seen again after the fix.
+    #[arg(long, conflicts_with = "state")]
+    after_fix: bool,
+    /// Only papercuts of this owner/name repository.
+    #[arg(long)]
+    repo: Option<String>,
+    /// Only papercuts last seen before this UTC date, YYYY-MM-DD.
+    #[arg(long)]
+    seen_before: Option<chrono::NaiveDate>,
+    /// The default order is severity, then slug.
+    #[arg(long)]
+    sort: Option<ListSort>,
     #[arg(long, default_value_t = 100)]
     limit: usize,
     #[arg(long)]
@@ -415,6 +438,9 @@ struct Sighted {
     seen_count: u64,
     /// The slug the caller named when a duplicate chain led elsewhere.
     via: Option<String>,
+    /// The component and title of the papercut that took the sighting.
+    component: String,
+    title: String,
 }
 
 impl Sighted {
@@ -446,6 +472,8 @@ impl Sighted {
             "decision_ref": self.decision_ref,
             "seen_count": self.seen_count,
             "via": self.via,
+            "component": self.component,
+            "title": self.title,
         })
     }
 }
@@ -535,6 +563,8 @@ fn sight(
             decision_ref: row.get("decision_ref").to_string(),
             seen_count,
             via: (named != slug).then_some(named),
+            component: row.get("component").to_string(),
+            title: row.get("title").to_string(),
             slug,
         })),
     }
@@ -545,6 +575,20 @@ fn print_sighted(sighted: &Sighted, as_json: bool) -> Result<()> {
         println!("{}", serde_json::to_string(&sighted.json())?);
     } else {
         println!("{}", sighted.line());
+        // One line each, so a title cannot start a line of its own.
+        let title: Vec<&str> = sighted.title.split_whitespace().collect();
+        println!(
+            "  matched: component={} title={}",
+            sighted.component,
+            title.join(" ")
+        );
+        // A line of its own, after the line that callers already read.
+        if sighted.after_fix {
+            println!(
+                "after-fix: {} state={} the recorded fix did not hold",
+                sighted.slug, sighted.state
+            );
+        }
     }
     Ok(())
 }
@@ -627,6 +671,12 @@ fn file(store: &Store, args: FileArgs) -> Result<u8> {
             match sight(store, row, &counts, &input)? {
                 Some(sighted) => {
                     print_sighted(&sighted, args.json)?;
+                    if sighted.component != args.component {
+                        eprintln!(
+                            "papercut: warning: this symptom matched {} in component '{}', not '{}'. If it is a different problem, file it with a symptom that names it.",
+                            sighted.slug, sighted.component, args.component
+                        );
+                    }
                     return Ok(0);
                 }
                 None => continue,
@@ -884,9 +934,9 @@ fn close(store: &Store, args: CloseArgs) -> Result<u8> {
         if let Some(value) = &verified_by {
             put("verified_by", value);
         }
-        if args.state != "fixed" {
-            put("after_fix_at", "");
-        }
+        // Each close starts over: a sighting after an earlier fix does not
+        // count against this one.
+        put("after_fix_at", "");
 
         let mut mutations = vec![
             defect_mutation(&fields, Some(row.revision.as_str()))?,
@@ -1060,19 +1110,24 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
         Some(value) => checked_csv("--severity", value, &model::SEVERITIES)?,
         None => Vec::new(),
     };
+    let wanted_state = if args.after_fix {
+        Some("fixed")
+    } else {
+        args.state.as_deref()
+    };
     let reads: Vec<Read> = if let Some(goal) = &args.goal {
         model::check_slug("--goal", goal)?;
         vec![Read::by(DEFECT, VIA_GOAL, Filter::Hash(goal.clone()))]
     } else if let Some(component) = &args.component {
         model::check_component(component)?;
-        let state = args.state.as_deref().unwrap_or("open");
+        let state = wanted_state.unwrap_or("open");
         vec![Read::by(
             DEFECT,
             VIA_COMPONENT,
             Filter::FirstPart(component.clone(), state.to_string()),
         )]
     } else {
-        let state = args.state.as_deref().unwrap_or("open");
+        let state = wanted_state.unwrap_or("open");
         if severities.is_empty() {
             vec![Read::by(DEFECT, VIA_STATE, Filter::Hash(state.to_string()))]
         } else {
@@ -1088,29 +1143,48 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
                 .collect()
         }
     };
-    let found = store.read_all(&reads, args.limit)?;
+    // A client-side filter must see the whole key, not its first `--limit`.
+    let repo = args.repo.as_deref().map(str::trim);
+    let seen_before = args.seen_before.map(|date| date.to_string());
+    let whole_key =
+        args.after_fix || repo.is_some() || seen_before.is_some() || args.sort.is_some();
+    let cap = if whole_key { FULL_READ_CAP } else { args.limit };
+    let found = store.read_all(&reads, cap)?;
     let mut truncated = found.iter().any(|rows| rows.truncated);
     let mut rows: Vec<Row> = found
         .into_iter()
         .flat_map(|rows| rows.rows)
         .filter(|row| {
             // The goal and component keys do not order by every filter.
-            let state_ok = args.goal.is_none()
-                || args
-                    .state
-                    .as_deref()
-                    .is_none_or(|state| row.get("state") == state);
+            let state_ok =
+                args.goal.is_none() || wanted_state.is_none_or(|state| row.get("state") == state);
             let severity_ok =
                 severities.is_empty() || severities.iter().any(|s| s == row.get("severity"));
-            state_ok && severity_ok
+            let after_fix_ok = !args.after_fix || !row.get("after_fix_at").is_empty();
+            let repo_ok = repo.is_none_or(|repo| row.get("repo") == repo);
+            // A time starts with its date, so the text order is the time order.
+            let age_ok = seen_before
+                .as_deref()
+                .is_none_or(|date| row.get("last_seen_at") < date);
+            state_ok && severity_ok && after_fix_ok && repo_ok && age_ok
         })
         .collect();
+    // Stable sorts: ties keep the order of the key.
+    match args.sort {
+        Some(ListSort::LastSeen) => {
+            rows.sort_by(|a, b| b.get("last_seen_at").cmp(a.get("last_seen_at")))
+        }
+        Some(ListSort::SeenCount) => rows.sort_by_key(|row| {
+            std::cmp::Reverse(row.get("seen_count").parse::<u64>().unwrap_or(0))
+        }),
+        None => {}
+    }
     if rows.len() > args.limit {
         rows.truncate(args.limit);
         truncated = true;
     }
     // A list never ships a symptom.
-    const COLUMNS: [&str; 9] = [
+    const COLUMNS: [&str; 11] = [
         "slug",
         "state",
         "severity",
@@ -1120,6 +1194,8 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
         "goal_slug",
         "after_fix_at",
         "title",
+        "repo",
+        "first_seen_at",
     ];
     if args.json {
         let items: Vec<Value> = rows
