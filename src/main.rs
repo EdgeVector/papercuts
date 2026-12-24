@@ -421,6 +421,9 @@ struct Sighted {
     seen_count: u64,
     /// The slug the caller named when a duplicate chain led elsewhere.
     via: Option<String>,
+    /// The component and title of the papercut that took the sighting.
+    component: String,
+    title: String,
 }
 
 impl Sighted {
@@ -452,6 +455,8 @@ impl Sighted {
             "decision_ref": self.decision_ref,
             "seen_count": self.seen_count,
             "via": self.via,
+            "component": self.component,
+            "title": self.title,
         })
     }
 }
@@ -541,6 +546,8 @@ fn sight(
             decision_ref: row.get("decision_ref").to_string(),
             seen_count,
             via: (named != slug).then_some(named),
+            component: row.get("component").to_string(),
+            title: row.get("title").to_string(),
             slug,
         })),
     }
@@ -551,6 +558,13 @@ fn print_sighted(sighted: &Sighted, as_json: bool) -> Result<()> {
         println!("{}", serde_json::to_string(&sighted.json())?);
     } else {
         println!("{}", sighted.line());
+        // One line each, so a title cannot start a line of its own.
+        let title: Vec<&str> = sighted.title.split_whitespace().collect();
+        println!(
+            "  matched: component={} title={}",
+            sighted.component,
+            title.join(" ")
+        );
         // A line of its own, after the line that callers already read.
         if sighted.after_fix {
             println!(
@@ -640,6 +654,12 @@ fn file(store: &Store, args: FileArgs) -> Result<u8> {
             match sight(store, row, &counts, &input)? {
                 Some(sighted) => {
                     print_sighted(&sighted, args.json)?;
+                    if sighted.component != args.component {
+                        eprintln!(
+                            "papercut: warning: this symptom matched {} in component '{}', not '{}'. If it is a different problem, file it with a symptom that names it.",
+                            sighted.slug, sighted.component, args.component
+                        );
+                    }
                     return Ok(0);
                 }
                 None => continue,
