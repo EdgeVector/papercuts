@@ -31,6 +31,9 @@ use crate::store::{Fields, Filter, Key, Mutation, Read, Row, Rows, Store, WriteO
 const WRITE_ATTEMPTS: usize = 8;
 /// The similarity check reads at most this many papercuts per state.
 const SIMILAR_CAP: usize = 200;
+/// A `list` that filters or sorts on the client reads the whole key, to at
+/// most this many papercuts per read.
+const FULL_READ_CAP: usize = 50_000;
 /// Exit status when `file` finds similar papercuts and writes nothing.
 const EXIT_SIMILAR: u8 = 3;
 
@@ -211,6 +214,9 @@ struct ListArgs {
     component: Option<String>,
     #[arg(long)]
     goal: Option<String>,
+    /// Only fixed papercuts that were seen again after the fix.
+    #[arg(long, conflicts_with = "state")]
+    after_fix: bool,
     #[arg(long, default_value_t = 100)]
     limit: usize,
     #[arg(long)]
@@ -545,6 +551,13 @@ fn print_sighted(sighted: &Sighted, as_json: bool) -> Result<()> {
         println!("{}", serde_json::to_string(&sighted.json())?);
     } else {
         println!("{}", sighted.line());
+        // A line of its own, after the line that callers already read.
+        if sighted.after_fix {
+            println!(
+                "after-fix: {} state={} the recorded fix did not hold",
+                sighted.slug, sighted.state
+            );
+        }
     }
     Ok(())
 }
@@ -884,9 +897,9 @@ fn close(store: &Store, args: CloseArgs) -> Result<u8> {
         if let Some(value) = &verified_by {
             put("verified_by", value);
         }
-        if args.state != "fixed" {
-            put("after_fix_at", "");
-        }
+        // Each close starts over: a sighting after an earlier fix does not
+        // count against this one.
+        put("after_fix_at", "");
 
         let mut mutations = vec![
             defect_mutation(&fields, Some(row.revision.as_str()))?,
@@ -1060,19 +1073,24 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
         Some(value) => checked_csv("--severity", value, &model::SEVERITIES)?,
         None => Vec::new(),
     };
+    let wanted_state = if args.after_fix {
+        Some("fixed")
+    } else {
+        args.state.as_deref()
+    };
     let reads: Vec<Read> = if let Some(goal) = &args.goal {
         model::check_slug("--goal", goal)?;
         vec![Read::by(DEFECT, VIA_GOAL, Filter::Hash(goal.clone()))]
     } else if let Some(component) = &args.component {
         model::check_component(component)?;
-        let state = args.state.as_deref().unwrap_or("open");
+        let state = wanted_state.unwrap_or("open");
         vec![Read::by(
             DEFECT,
             VIA_COMPONENT,
             Filter::FirstPart(component.clone(), state.to_string()),
         )]
     } else {
-        let state = args.state.as_deref().unwrap_or("open");
+        let state = wanted_state.unwrap_or("open");
         if severities.is_empty() {
             vec![Read::by(DEFECT, VIA_STATE, Filter::Hash(state.to_string()))]
         } else {
@@ -1088,21 +1106,25 @@ fn list(store: &Store, args: ListArgs) -> Result<u8> {
                 .collect()
         }
     };
-    let found = store.read_all(&reads, args.limit)?;
+    // A client-side filter must see the whole key, not its first `--limit`.
+    let cap = if args.after_fix {
+        FULL_READ_CAP
+    } else {
+        args.limit
+    };
+    let found = store.read_all(&reads, cap)?;
     let mut truncated = found.iter().any(|rows| rows.truncated);
     let mut rows: Vec<Row> = found
         .into_iter()
         .flat_map(|rows| rows.rows)
         .filter(|row| {
             // The goal and component keys do not order by every filter.
-            let state_ok = args.goal.is_none()
-                || args
-                    .state
-                    .as_deref()
-                    .is_none_or(|state| row.get("state") == state);
+            let state_ok =
+                args.goal.is_none() || wanted_state.is_none_or(|state| row.get("state") == state);
             let severity_ok =
                 severities.is_empty() || severities.iter().any(|s| s == row.get("severity"));
-            state_ok && severity_ok
+            let after_fix_ok = !args.after_fix || !row.get("after_fix_at").is_empty();
+            state_ok && severity_ok && after_fix_ok
         })
         .collect();
     if rows.len() > args.limit {
